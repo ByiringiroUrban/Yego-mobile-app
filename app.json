@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Genda",
+    "slug": "genda",
+    "scheme": "genda",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F6F8F7",
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "rw.genda.rider",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Genda uses your location to set your pickup point and show nearby drivers."
+      }
+    },
+    "android": {
+      "package": "rw.genda.rider",
+      "adaptiveIcon": {
+        "backgroundColor": "#0C6B58",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Genda uses your location to set your pickup point and show nearby drivers."
+        }
+      ]
+    ]
+  }
+}
