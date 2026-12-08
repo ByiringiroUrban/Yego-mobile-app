@@ -270,7 +270,7 @@ export default function DriverDashboard() {
               disabled={!isOnline || Boolean(activeRide) || Boolean(currentRide)}
               style={styles.demoButton}
             />
-            {isDemoRequest ? (
+            {isDemoRequest && offer ? (
               <AppText variant="caption" color={colors.textMuted}>
                 A demo request is waiting for your response.
               </AppText>

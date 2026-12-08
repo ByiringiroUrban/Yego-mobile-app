@@ -30,8 +30,11 @@ export default function DriverRequestScreen() {
   const remaining = useCountdown(offer?.expiresAt ?? null, () => setExpired(true));
 
   useEffect(() => {
-    if (!offer) router.replace('/driver');
-  }, [offer]);
+    // Accepting clears `offer` before this screen navigates to pickup, so a bare
+    // `!offer` check would race the accept handler and bounce the driver back to
+    // the dashboard. Only leave when there is nothing left to act on.
+    if (!offer && (!ride || ride.status === 'searching')) router.replace('/driver');
+  }, [offer, ride]);
 
   useEffect(() => {
     if (!expired) return;

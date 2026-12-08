@@ -342,7 +342,10 @@ export default function DriverRegistrationScreen() {
             <ReviewRow label="Licence" value={licenceNumber} />
             <ReviewRow label="Vehicle" value={`${vehicleMake} ${vehicleModel} · ${vehicleYear}`} />
             <ReviewRow label="Plate" value={vehiclePlate.toUpperCase()} />
-            <ReviewRow label="Category" value={categoryId} />
+            <ReviewRow
+              label="Category"
+              value={VEHICLE_CATEGORIES.find((option) => option.id === categoryId)?.name ?? categoryId}
+            />
           </Card>
 
           <Pressable
