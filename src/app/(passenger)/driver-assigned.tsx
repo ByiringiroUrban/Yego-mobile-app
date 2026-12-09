@@ -212,7 +212,7 @@ export default function DriverAssignedScreen() {
           label="Cancel ride"
           variant="danger"
           onPress={() => {
-            cancelCurrentRide(reason);
+            void cancelCurrentRide(reason);
             setCancelOpen(false);
             router.replace('/home');
           }}

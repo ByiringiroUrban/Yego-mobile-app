@@ -13,6 +13,7 @@ import {
 import { colors, palette, radius, shadows, spacing } from '@/constants/theme';
 import { PAYMENT_METHOD_MAP, PAYMENT_METHODS, VEHICLE_CATEGORIES } from '@/constants/vehicles';
 import type { PaymentMethodId, VehicleCategoryId } from '@/types';
+import { AlertBanner } from '@/components/ui/AlertBanner';
 import { AppText } from '@/components/ui/AppText';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
@@ -41,6 +42,8 @@ export default function BookingScreen() {
   const [paymentSheet, setPaymentSheet] = useState(false);
 
   const requestRide = useRideStore((s) => s.requestRide);
+  const booking = useRideStore((s) => s.busy);
+  const bookingError = useRideStore((s) => s.error);
 
   const destination = draft.destination;
 
@@ -70,9 +73,9 @@ export default function BookingScreen() {
   const selected = fares.find((entry) => entry.category.id === categoryId) ?? fares[0];
   const payment = PAYMENT_METHOD_MAP[paymentMethodId];
 
-  const confirm = () => {
+  const confirm = async () => {
     if (!destination) return;
-    const ride = requestRide({ categoryId, paymentMethodId });
+    const ride = await requestRide({ categoryId, paymentMethodId });
     if (ride) router.replace('/finding');
   };
 
@@ -217,11 +220,15 @@ export default function BookingScreen() {
         </ScrollView>
 
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+          {bookingError ? (
+            <AlertBanner tone="danger" message={bookingError} style={styles.bookingError} />
+          ) : null}
           <Button
             label={`Confirm ${selected.category.name} · ${formatCurrency(selected.fare.total)}`}
-            onPress={confirm}
+            onPress={() => void confirm()}
             icon={ArrowRight}
             iconPosition="right"
+            loading={booking}
           />
         </View>
       </View>
@@ -405,6 +412,10 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     borderTopWidth: 1,
     borderTopColor: colors.border,
+    gap: spacing.sm,
+  },
+  bookingError: {
+    marginBottom: 2,
   },
   paymentList: {
     gap: spacing.sm,

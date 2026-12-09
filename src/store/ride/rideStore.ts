@@ -1,58 +1,69 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { Driver, PaymentMethodId, PaymentRecord, Place, Ride, RideOffer, VehicleCategoryId } from '@/types';
+import type {
+  Driver,
+  PaymentMethodId,
+  PaymentRecord,
+  Place,
+  Ride,
+  RideOffer,
+  VehicleCategoryId,
+} from '@/types';
 import { SIM } from '@/constants/config';
+import { MOCK_DRIVER_SELF, MOCK_REQUEST_PASSENGERS, MOCK_REQUEST_TRIPS, requestTripPlace } from '@/services/mock/people';
 import {
-  MOCK_DRIVER_SELF,
-  MOCK_REQUEST_PASSENGERS,
-  MOCK_REQUEST_TRIPS,
-  driverById,
-  requestTripPlace,
-} from '@/services/mock/people';
-import { MOCK_RIDE_HISTORY } from '@/services/mock/history';
-import {
-  advanceRide,
   assignDriver,
   buildOffer,
   cancelRide,
   completeRide,
   createRide,
+  pickupRoute,
   startRide,
+  tripRoute,
 } from '@/services/mock/rideEngine';
-import { useDriverStore } from '@/store/driver/driverStore';
+import { driverApi } from '@/services/api/driver';
+import { ApiError, errorMessage } from '@/services/api/client';
+import { toOffer, toPayment, toRide } from '@/services/api/mappers';
+import { ridesApi } from '@/services/api/rides';
 import { useAuthStore } from '@/store/auth/authStore';
+import { useDriverStore } from '@/store/driver/driverStore';
 import { usePassengerStore } from '@/store/passenger/passengerStore';
-import { ridePaymentReference } from '@/utils/id';
-import { distanceKm } from '@/utils/geo';
+import { pointAlongPath } from '@/utils/geo';
+
+interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
 
 interface RideState {
   currentRide: Ride | null;
   history: Ride[];
   payments: PaymentRecord[];
+  /** Offer the driver request screen is showing. */
   offer: RideOffer | null;
-  /** Timestamp after which the mock backend assigns a driver automatically. */
-  autoAssignAt: number | null;
+  offers: RideOffer[];
   /** True when the current request came from the driver demo control. */
   isDemoRequest: boolean;
+  busy: boolean;
+  error: string | null;
 
-  requestRide: (input: { categoryId: VehicleCategoryId; paymentMethodId: PaymentMethodId }) => Ride | null;
+  requestRide: (input: { categoryId: VehicleCategoryId; paymentMethodId: PaymentMethodId }) => Promise<Ride | null>;
+  cancelCurrentRide: (reason?: Ride['cancellationReason']) => Promise<void>;
+  payRide: (methodId: PaymentMethodId) => Promise<PaymentRecord | null>;
+  rateRide: (stars: number, review?: string) => Promise<void>;
+  clearRide: () => void;
+  refreshHistory: () => Promise<void>;
+
   /** Driver-side demo control: fabricates an incoming request to test the flow. */
   startSimulatedRequest: () => Ride | null;
-  /** Validates a trip code without starting the trip. */
-  checkTripCode: (code: string) => { ok: boolean; error?: string };
-  cancelCurrentRide: (reason?: Ride['cancellationReason']) => void;
-  seedMockDriver: () => void;
-  acceptOffer: () => void;
+  refreshOffers: () => Promise<void>;
+  acceptOffer: () => Promise<ActionResult>;
   declineOffer: () => void;
-  driverArrived: () => void;
-  verifyTripCode: (code: string) => { ok: boolean; error?: string };
-  startTrip: () => void;
-  endTrip: () => void;
-  payRide: (methodId: PaymentMethodId) => PaymentRecord | null;
-  rateRide: (stars: number, review?: string) => void;
-  clearRide: () => void;
+  driverArrived: () => Promise<void>;
+  verifyTripCode: (code: string) => Promise<ActionResult>;
+  endTrip: () => Promise<void>;
+
   tick: () => void;
+  poll: () => Promise<void>;
   resetAll: () => void;
 }
 
@@ -76,283 +87,319 @@ const selfAsDriver = (): Driver => {
   };
 };
 
-const upsertHistory = (history: Ride[], ride: Ride): Ride[] => {
-  const exists = history.some((entry) => entry.id === ride.id);
-  return exists ? history.map((entry) => (entry.id === ride.id ? ride : entry)) : [ride, ...history];
-};
+/** Local movement for the map. The server owns the status, not the position. */
+function withMotion(ride: Ride, now: number): Ride {
+  if (ride.status === 'arriving' && ride.acceptedAt) {
+    const progress = Math.min(1, (now - new Date(ride.acceptedAt).getTime()) / (SIM.arrivingLegSeconds * 1000));
+    return {
+      ...ride,
+      progress,
+      driverPosition: pointAlongPath(pickupRoute(ride), progress),
+      etaMin: Math.max(1, Math.ceil((1 - progress) * (ride.etaMin || 4))),
+    };
+  }
 
-export const useRideStore = create<RideState>()(
-  persist(
-    (set, get) => ({
-      currentRide: null,
-      history: MOCK_RIDE_HISTORY,
-      payments: [],
-      offer: null,
-      autoAssignAt: null,
-      isDemoRequest: false,
+  if (ride.status === 'in_progress' && ride.startedAt) {
+    const progress = Math.min(1, (now - new Date(ride.startedAt).getTime()) / (SIM.tripLegSeconds * 1000));
+    return {
+      ...ride,
+      progress,
+      driverPosition: pointAlongPath(tripRoute(ride), progress),
+      remainingKm: Math.max(0, Math.round(ride.distanceKm * (1 - progress) * 10) / 10),
+      etaMin: Math.max(0, Math.ceil(ride.durationMin * (1 - progress))),
+    };
+  }
 
-      requestRide: ({ categoryId, paymentMethodId }) => {
-        const { draft } = usePassengerStore.getState();
-        if (!draft.destination) return null;
+  return ride;
+}
 
-        const ride = createRide({
-          pickup: draft.pickup,
-          destination: draft.destination,
-          categoryId,
-          paymentMethodId,
-        });
+export const useRideStore = create<RideState>()((set, get) => ({
+  currentRide: null,
+  history: [],
+  payments: [],
+  offer: null,
+  offers: [],
+  isDemoRequest: false,
+  busy: false,
+  error: null,
 
-        const driverState = useDriverStore.getState();
-        const selfDriver = selfAsDriver();
-        const distanceToPickup = distanceKm(selfDriver.position, ride.pickup);
-        const canOffer =
-          driverState.isOnline &&
-          distanceToPickup <= driverState.availability.maxPickupKm;
+  requestRide: async ({ categoryId, paymentMethodId }) => {
+    const { draft } = usePassengerStore.getState();
+    if (!draft.destination) return null;
+    if (!useAuthStore.getState().session) {
+      set({ error: 'Sign in to book a ride.' });
+      return null;
+    }
 
-        if (canOffer) {
-          set({
-            currentRide: ride,
-            offer: buildOffer(ride, selfDriver),
-            autoAssignAt: Date.now() + (SIM.offerWindowSec + 2) * 1000,
-            isDemoRequest: false,
-          });
-        } else {
-          set({
-            currentRide: ride,
-            offer: null,
-            autoAssignAt: Date.now() + SIM.autoAssignDelayMs,
-            isDemoRequest: false,
-          });
-        }
+    set({ busy: true, error: null });
+    try {
+      const raw = await ridesApi.create({
+        categoryId,
+        paymentMethodId,
+        pickup: draft.pickup,
+        destination: draft.destination,
+      });
+      const ride = toRide(raw);
+      set({ currentRide: ride, offer: null, offers: [], isDemoRequest: false, busy: false });
+      return ride;
+    } catch (error) {
+      set({ busy: false, error: errorMessage(error, 'Could not book the ride. Try again.') });
+      return null;
+    }
+  },
 
-        return ride;
-      },
+  cancelCurrentRide: async (reason = 'changed_plans') => {
+    const { currentRide, isDemoRequest } = get();
+    if (!currentRide) return;
 
-      startSimulatedRequest: () => {
-        const active = get().currentRide;
-        if (active && !['completed', 'cancelled'].includes(active.status)) return null;
+    if (isDemoRequest || currentRide.simulated) {
+      const cancelled = cancelRide(currentRide, reason);
+      set({ currentRide: cancelled, offer: null, isDemoRequest: false });
+      return;
+    }
 
-        const driver = useDriverStore.getState();
-        const selfDriver = selfAsDriver();
-        const passenger = MOCK_REQUEST_PASSENGERS[Math.floor(Math.random() * MOCK_REQUEST_PASSENGERS.length)];
-        const trip = MOCK_REQUEST_TRIPS[Math.floor(Math.random() * MOCK_REQUEST_TRIPS.length)];
-        const categoryId =
-          driver.availability.categories[Math.floor(Math.random() * driver.availability.categories.length)] ??
-          selfDriver.vehicle.categoryId;
+    try {
+      const raw = await ridesApi.cancel(currentRide.id, reason);
+      const isDriver = useAuthStore.getState().session?.role === 'driver';
+      set({
+        // The driver goes back to the dashboard; the passenger sees the reason.
+        currentRide: isDriver ? null : toRide(raw),
+        offer: null,
+        offers: [],
+      });
+      await get().refreshHistory();
+    } catch (error) {
+      set({ error: errorMessage(error, 'Could not cancel the ride.') });
+    }
+  },
 
-        const ride = createRide({
-          pickup: requestTripPlace(trip.pickupId),
-          destination: requestTripPlace(trip.destinationId),
-          categoryId,
-          paymentMethodId: 'cash',
-          passengerName: passenger.name,
-          passengerInitials: passenger.initials,
-          passengerRating: passenger.rating,
-        });
+  payRide: async (methodId) => {
+    const ride = get().currentRide;
+    if (!ride) return null;
+    try {
+      const raw = await ridesApi.pay(ride.id, methodId);
+      const record = toPayment(raw);
+      const paidRide: Ride = { ...ride, paymentMethodId: methodId };
+      set({
+        currentRide: paidRide,
+        payments: [record, ...get().payments.filter((item) => item.id !== record.id)],
+      });
+      return record;
+    } catch (error) {
+      set({ error: errorMessage(error, 'The payment was not saved. Try again.') });
+      return null;
+    }
+  },
 
+  rateRide: async (stars, review) => {
+    const { currentRide } = get();
+    if (!currentRide) return;
+    try {
+      const raw = await ridesApi.rate(currentRide.id, stars, review);
+      set({ currentRide: toRide(raw) });
+      await get().refreshHistory();
+    } catch (error) {
+      set({ error: errorMessage(error, 'Could not save your rating.') });
+    }
+  },
+
+  clearRide: () => set({ currentRide: null, offer: null, offers: [], isDemoRequest: false, error: null }),
+
+  refreshHistory: async () => {
+    if (!useAuthStore.getState().session) return;
+    try {
+      const [rides, payments] = await Promise.all([ridesApi.list(), ridesApi.payments()]);
+      set({ history: rides.map(toRide), payments: payments.map(toPayment) });
+    } catch {
+      /* Keep what is on screen. */
+    }
+  },
+
+  startSimulatedRequest: () => {
+    const active = get().currentRide;
+    if (active && !['completed', 'cancelled'].includes(active.status)) return null;
+
+    const driver = useDriverStore.getState();
+    const selfDriver = selfAsDriver();
+    const passenger = MOCK_REQUEST_PASSENGERS[Math.floor(Math.random() * MOCK_REQUEST_PASSENGERS.length)];
+    const trip = MOCK_REQUEST_TRIPS[Math.floor(Math.random() * MOCK_REQUEST_TRIPS.length)];
+    const categoryId =
+      driver.availability.categories[Math.floor(Math.random() * driver.availability.categories.length)] ??
+      selfDriver.vehicle.categoryId;
+
+    const ride = createRide({
+      pickup: requestTripPlace(trip.pickupId),
+      destination: requestTripPlace(trip.destinationId),
+      categoryId,
+      paymentMethodId: 'cash',
+      passengerName: passenger.name,
+      passengerInitials: passenger.initials,
+      passengerRating: passenger.rating,
+    });
+
+    set({
+      currentRide: ride,
+      offer: buildOffer(ride, selfDriver),
+      offers: [],
+      isDemoRequest: true,
+    });
+    return ride;
+  },
+
+  refreshOffers: async () => {
+    const session = useAuthStore.getState().session;
+    if (!session || session.role !== 'driver' || get().isDemoRequest) return;
+    if (get().currentRide) return;
+
+    try {
+      const list = (await driverApi.offers()).map(toOffer);
+      set({ offers: list, offer: list[0] ?? null });
+    } catch {
+      /* Keep the list as it is. */
+    }
+  },
+
+  acceptOffer: async () => {
+    const { offer, currentRide, isDemoRequest } = get();
+    if (!offer) return { ok: false, error: 'This request is no longer open.' };
+
+    if (isDemoRequest && currentRide) {
+      set({ currentRide: assignDriver(currentRide, selfAsDriver()), offer: null, offers: [] });
+      return { ok: true };
+    }
+
+    try {
+      const raw = await driverApi.accept(offer.id);
+      set({
+        currentRide: toRide(raw),
+        offer: null,
+        offers: get().offers.filter((item) => item.id !== offer.id),
+        isDemoRequest: false,
+      });
+      return { ok: true };
+    } catch (error) {
+      set({ offer: null, offers: get().offers.filter((item) => item.id !== offer.id) });
+      return { ok: false, error: errorMessage(error, 'Another driver took this ride.') };
+    }
+  },
+
+  declineOffer: () => {
+    const { offer, isDemoRequest } = get();
+    if (isDemoRequest) {
+      set({ currentRide: null, offer: null, offers: [], isDemoRequest: false });
+      return;
+    }
+    if (offer) void driverApi.decline(offer.id).catch(() => undefined);
+    set({ offer: null, offers: get().offers.filter((item) => item.id !== offer?.id) });
+  },
+
+  driverArrived: async () => {
+    const ride = get().currentRide;
+    if (!ride || ride.status !== 'arriving') return;
+
+    if (ride.simulated) {
+      set({
+        currentRide: {
+          ...ride,
+          status: 'arrived',
+          arrivedAt: new Date().toISOString(),
+          progress: 1,
+          driverPosition: ride.pickup,
+          etaMin: 0,
+        },
+      });
+      return;
+    }
+
+    try {
+      set({ currentRide: toRide(await driverApi.arrived(ride.id)) });
+    } catch (error) {
+      set({ error: errorMessage(error, 'Could not mark the pickup. Try again.') });
+    }
+  },
+
+  verifyTripCode: async (code) => {
+    const ride = get().currentRide;
+    if (!ride) return { ok: false, error: 'No active ride.' };
+    const clean = code.replace(/\D/g, '');
+    if (clean.length !== 4) return { ok: false, error: 'Enter the 4-digit trip code.' };
+
+    if (ride.simulated) {
+      if (clean !== ride.tripCode) return { ok: false, error: 'That code does not match this trip.' };
+      set({ currentRide: startRide(ride) });
+      return { ok: true };
+    }
+
+    try {
+      const result = await driverApi.verify(ride.id, clean);
+      set({ currentRide: toRide(result.ride) });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, 'That code does not match this trip.') };
+    }
+  },
+
+  endTrip: async () => {
+    const ride = get().currentRide;
+    if (!ride || ride.status !== 'in_progress') return;
+
+    if (ride.simulated) {
+      set({ currentRide: completeRide(ride) });
+      useDriverStore.getState().recordCompletedTrip(completeRide(ride));
+      return;
+    }
+
+    try {
+      const completed = toRide(await driverApi.complete(ride.id));
+      set({ currentRide: completed });
+      useDriverStore.getState().recordCompletedTrip(completed);
+      await get().refreshHistory();
+    } catch (error) {
+      set({ error: errorMessage(error, 'Could not end the trip. Try again.') });
+    }
+  },
+
+  tick: () => {
+    const { currentRide } = get();
+    if (!currentRide) return;
+    const next = withMotion(currentRide, Date.now());
+    if (next !== currentRide) set({ currentRide: next });
+  },
+
+  poll: async () => {
+    const session = useAuthStore.getState().session;
+    if (!session) return;
+    const { currentRide, isDemoRequest } = get();
+    if (isDemoRequest) return;
+
+    try {
+      if (currentRide) {
+        const raw = await ridesApi.byId(currentRide.id);
+        const fresh = toRide(raw);
+        const sameStatus = fresh.status === currentRide.status;
         set({
-          currentRide: ride,
-          offer: buildOffer(ride, selfDriver),
-          autoAssignAt: null,
-          isDemoRequest: true,
+          currentRide: sameStatus
+            ? { ...fresh, progress: currentRide.progress, driverPosition: currentRide.driverPosition }
+            : fresh,
         });
-        return ride;
-      },
+      } else {
+        const raw = session.role === 'driver' ? await driverApi.activeRide() : await ridesApi.active();
+        if (raw) set({ currentRide: toRide(raw) });
+      }
+    } catch (error) {
+      // The ride belongs to another account (for example after a sign-in as the
+      // other side). Drop it so the offers below are not blocked.
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        set({ currentRide: null, offer: null });
+      }
+    }
 
-      checkTripCode: (code) => {
-        const ride = get().currentRide;
-        if (!ride) return { ok: false, error: 'No active ride.' };
-        const clean = code.replace(/\D/g, '');
-        if (clean.length !== 4) return { ok: false, error: 'Enter the 4-digit trip code.' };
-        if (clean !== ride.tripCode) return { ok: false, error: 'That code does not match this trip.' };
-        return { ok: true };
-      },
+    if (session.role === 'driver') await get().refreshOffers();
+  },
 
-      seedMockDriver: () => {
-        const ride = get().currentRide;
-        if (!ride || ride.status !== 'searching') return;
-        const candidates = useDriverStore.getState().availability.categories;
-        const pool = ['drv_101', 'drv_102', 'drv_103', 'drv_104', 'drv_105', 'drv_106', 'drv_107', 'drv_108']
-          .map((id) => driverById(id))
-          .filter((driver) => candidates.includes(driver.vehicle.categoryId));
-        const preferred = pool.filter((driver) => driver.vehicle.categoryId === ride.categoryId);
-        const list = preferred.length > 0 ? preferred : pool;
-        const chosen = list[Math.floor(Math.random() * list.length)];
-        set({
-          currentRide: assignDriver(ride, chosen),
-          offer: null,
-          autoAssignAt: null,
-        });
-      },
-
-      acceptOffer: () => {
-        const { currentRide, offer } = get();
-        if (!currentRide || !offer) return;
-        const driver = selfAsDriver();
-        set({
-          currentRide: assignDriver(currentRide, driver),
-          offer: null,
-          autoAssignAt: null,
-        });
-      },
-
-      declineOffer: () => {
-        const { currentRide, isDemoRequest } = get();
-        if (!currentRide) {
-          set({ offer: null });
-          return;
-        }
-        if (isDemoRequest) {
-          // Nobody is waiting on this fabricated request, so drop it entirely.
-          set({ currentRide: null, offer: null, autoAssignAt: null, isDemoRequest: false });
-          return;
-        }
-        set({
-          offer: null,
-          autoAssignAt: Date.now() + 1500,
-        });
-      },
-
-      cancelCurrentRide: (reason = 'changed_plans') => {
-        const { currentRide } = get();
-        if (!currentRide) return;
-        const cancelled = cancelRide(currentRide, reason);
-        set({
-          currentRide: cancelled,
-          history: upsertHistory(get().history, cancelled),
-          offer: null,
-          autoAssignAt: null,
-        });
-      },
-
-      driverArrived: () => {
-        const ride = get().currentRide;
-        if (!ride || ride.status !== 'arriving') return;
-        set({
-          currentRide: {
-            ...ride,
-            status: 'arrived',
-            arrivedAt: new Date().toISOString(),
-            progress: 1,
-            driverPosition: ride.pickup,
-            etaMin: 0,
-          },
-        });
-      },
-
-      verifyTripCode: (code) => {
-        const ride = get().currentRide;
-        if (!ride) return { ok: false, error: 'No active ride.' };
-        const clean = code.replace(/\D/g, '');
-        if (clean.length !== 4) return { ok: false, error: 'Enter the 4-digit trip code.' };
-        if (clean !== ride.tripCode) return { ok: false, error: 'That code does not match this trip.' };
-        set({ currentRide: startRide(ride) });
-        return { ok: true };
-      },
-
-      startTrip: () => {
-        const ride = get().currentRide;
-        if (!ride) return;
-        set({ currentRide: startRide(ride) });
-      },
-
-      endTrip: () => {
-        const ride = get().currentRide;
-        if (!ride || ride.status !== 'in_progress') return;
-        const completed = completeRide(ride);
-        set({ currentRide: completed, history: upsertHistory(get().history, completed) });
-        useDriverStore.getState().recordCompletedTrip(completed);
-      },
-
-      payRide: (methodId) => {
-        const ride = get().currentRide;
-        if (!ride) return null;
-        const record: PaymentRecord = {
-          id: ridePaymentReference(),
-          rideId: ride.id,
-          methodId,
-          amount: ride.fare.total,
-          status: 'paid',
-          createdAt: new Date().toISOString(),
-          reference: ridePaymentReference(),
-        };
-        const paidRide: Ride = { ...ride, paymentMethodId: methodId };
-        set({
-          currentRide: paidRide,
-          payments: [record, ...get().payments],
-          history: upsertHistory(get().history, paidRide),
-        });
-        return record;
-      },
-
-      rateRide: (stars, review) => {
-        const { currentRide, history } = get();
-        if (!currentRide) return;
-        const rated: Ride = {
-          ...currentRide,
-          rating: { stars, review: review?.trim() || undefined, createdAt: new Date().toISOString() },
-        };
-        set({
-          currentRide: rated,
-          history: upsertHistory(history, rated),
-        });
-      },
-
-      clearRide: () =>
-        set({ currentRide: null, offer: null, autoAssignAt: null, isDemoRequest: false }),
-
-      tick: () => {
-        const { currentRide, autoAssignAt } = get();
-        if (!currentRide) {
-          if (get().offer) set({ offer: null });
-          return;
-        }
-
-        if (currentRide.status === 'searching') {
-          if (autoAssignAt !== null && Date.now() >= autoAssignAt) {
-            get().seedMockDriver();
-          }
-          return;
-        }
-
-        if (currentRide.status === 'completed') {
-          if (!get().history.some((entry) => entry.id === currentRide.id)) {
-            set({ history: upsertHistory(get().history, currentRide) });
-          }
-          return;
-        }
-
-        if (currentRide.status === 'cancelled') return;
-
-        if (currentRide.status === 'arrived') {
-          const arrivedAt = currentRide.arrivedAt ? new Date(currentRide.arrivedAt).getTime() : Date.now();
-          if (Date.now() - arrivedAt > SIM.autoStartAfterArrivalMs) {
-            get().startTrip();
-          }
-          return;
-        }
-
-        const next = advanceRide(currentRide, Date.now());
-        if (next.status === 'completed') {
-          set({ currentRide: next, history: upsertHistory(get().history, next) });
-          useDriverStore.getState().recordCompletedTrip(next);
-          return;
-        }
-        set({ currentRide: next });
-      },
-
-      resetAll: () => set({ currentRide: null, offer: null, autoAssignAt: null, history: MOCK_RIDE_HISTORY, payments: [] }),
-    }),
-    {
-      name: 'genda-ride',
-      storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({
-        history: state.history,
-        payments: state.payments,
-      }),
-    },
-  ),
-);
+  resetAll: () =>
+    set({ currentRide: null, offer: null, offers: [], history: [], payments: [], isDemoRequest: false }),
+}));
 
 export const activeRide = (ride: Ride | null) =>
   ride && !['completed', 'cancelled'].includes(ride.status) ? ride : null;

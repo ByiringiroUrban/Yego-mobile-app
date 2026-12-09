@@ -7,6 +7,7 @@ import { Check, Flag, MapPin, Navigation, Star, Timer, X } from 'lucide-react-na
 import { colors, palette, radius, shadows, spacing } from '@/constants/theme';
 import { SIM } from '@/constants/config';
 import { VEHICLE_CATEGORY_MAP } from '@/constants/vehicles';
+import { AlertBanner } from '@/components/ui/AlertBanner';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
@@ -26,6 +27,8 @@ export default function DriverRequestScreen() {
   const acceptOffer = useRideStore((s) => s.acceptOffer);
   const declineOffer = useRideStore((s) => s.declineOffer);
   const [expired, setExpired] = useState(false);
+  const [accepting, setAccepting] = useState(false);
+  const [acceptError, setAcceptError] = useState<string | undefined>();
 
   const remaining = useCountdown(offer?.expiresAt ?? null, () => setExpired(true));
 
@@ -42,7 +45,7 @@ export default function DriverRequestScreen() {
     router.replace('/driver');
   }, [declineOffer, expired]);
 
-  if (!ride || !offer) return null;
+  if (!offer) return null;
 
   const category = VEHICLE_CATEGORY_MAP[offer.categoryId];
   const progress = Math.max(0, Math.min(1, remaining / SIM.offerWindowSec));
@@ -156,19 +159,20 @@ export default function DriverRequestScreen() {
               </AppText>
               <AppText variant="h2">{formatCurrency(offer.fare)}</AppText>
             </View>
-            <View style={styles.earningsMeta}>
-              <AppText variant="caption" color={colors.textMuted}>
-                Trip fare {formatCurrency(ride.fare.total)}
-              </AppText>
-              <AppText variant="caption" color={colors.textMuted}>
-                Commission {formatCurrency(ride.fare.commission)}
-              </AppText>
-            </View>
+            {ride ? (
+              <View style={styles.earningsMeta}>
+                <AppText variant="caption" color={colors.textMuted}>
+                  Trip fare {formatCurrency(ride.fare.total)}
+                </AppText>
+                <AppText variant="caption" color={colors.textMuted}>
+                  Commission {formatCurrency(ride.fare.commission)}
+                </AppText>
+              </View>
+            ) : null}
           </View>
 
-          {remaining <= 0 ? (
-            <Badge label="Offer expired" tone="danger" />
-          ) : null}
+          {remaining <= 0 ? <Badge label="Offer expired" tone="danger" /> : null}
+          {acceptError ? <AlertBanner tone="danger" message={acceptError} /> : null}
         </ScrollView>
 
         <View style={styles.actions}>
@@ -185,8 +189,16 @@ export default function DriverRequestScreen() {
           <Button
             label="Accept trip"
             icon={Check}
-            onPress={() => {
-              acceptOffer();
+            loading={accepting}
+            disabled={remaining <= 0}
+            onPress={async () => {
+              setAccepting(true);
+              const result = await acceptOffer();
+              setAccepting(false);
+              if (!result.ok) {
+                setAcceptError(result.error ?? 'Another driver took this ride.');
+                return;
+              }
               router.replace('/driver/pickup');
             }}
             style={styles.accept}

@@ -18,8 +18,7 @@ export default function RegisterScreen() {
 
   const setPendingRegistration = (input: RegistrationInput) =>
     useAuthStore.setState({ pendingRegistration: input });
-  const selectRole = useAuthStore((s) => s.selectRole);
-  const setPendingPhone = useAuthStore((s) => s.setPendingPhone);
+  const requestOtp = useAuthStore((s) => s.requestOtp);
 
   const [fullName, setFullName] = useState('');
   const [dial, setDial] = useState('+250');
@@ -29,8 +28,9 @@ export default function RegisterScreen() {
   const [confirmPin, setConfirmPin] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const nextErrors: Record<string, string> = {};
     if (fullName.trim().length < 3) nextErrors.fullName = 'Enter your full name as on your ID.';
     if (phone.replace(/\D/g, '').length < 8) nextErrors.phone = 'Enter a valid phone number.';
@@ -42,15 +42,22 @@ export default function RegisterScreen() {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
-    selectRole(role);
-    setPendingPhone(`${dial} ${phone.replace(/\D/g, '')}`, role);
+    const displayPhone = `${dial} ${phone.replace(/\D/g, '')}`;
     setPendingRegistration({
       fullName: fullName.trim(),
-      phone: `${dial} ${phone.replace(/\D/g, '')}`,
+      phone: displayPhone,
       email: email.trim() || undefined,
       role,
       pin,
     });
+
+    setSending(true);
+    const sent = await requestOtp(displayPhone, role);
+    setSending(false);
+    if (!sent.ok) {
+      setErrors({ phone: sent.error ?? 'Could not send the code. Try again.' });
+      return;
+    }
     router.push({ pathname: '/otp', params: { role, mode: 'register' } });
   };
 
@@ -59,7 +66,7 @@ export default function RegisterScreen() {
       edges={['top']}
       scroll
       avoidKeyboard
-      footer={<Button label="Create account" onPress={handleSubmit} />}
+      footer={<Button label="Create account" onPress={handleSubmit} loading={sending} />}
     >
       <ScreenHeader showBack onBack={() => router.back()} />
 

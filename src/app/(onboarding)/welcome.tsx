@@ -1,12 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
   type ScrollViewInstance,
 } from 'react-native';
 import { router } from 'expo-router';
@@ -47,10 +47,9 @@ const SLIDES: Slide[] = [
   },
 ];
 
-const { width } = Dimensions.get('window');
-
 export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const [index, setIndex] = useState(0);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const completeOnboarding = useAuthStore((s) => s.completeOnboarding);
@@ -58,15 +57,18 @@ export default function OnboardingScreen() {
   const isLast = index === SLIDES.length - 1;
   const dotState = useMemo(() => SLIDES.map((_, i) => i === index), [index]);
 
+  const goToSlide = (next: number) => {
+    scrollRef.current?.scrollTo({ x: next * width, animated: true });
+    setIndex(next);
+  };
+
   const goNext = () => {
     if (isLast) {
       completeOnboarding();
       router.push('/role');
       return;
     }
-    const next = index + 1;
-    scrollRef.current?.scrollTo({ x: next * width, animated: true });
-    setIndex(next);
+    goToSlide(index + 1);
   };
 
   const skip = () => {
@@ -75,8 +77,10 @@ export default function OnboardingScreen() {
   };
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!width) return;
     const nextIndex = Math.round(event.nativeEvent.contentOffset.x / width);
-    if (nextIndex !== index) setIndex(nextIndex);
+    const clamped = Math.min(Math.max(nextIndex, 0), SLIDES.length - 1);
+    if (clamped !== index) setIndex(clamped);
   };
 
   return (
@@ -95,12 +99,18 @@ export default function OnboardingScreen() {
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
+        onScroll={onScroll}
         onMomentumScrollEnd={onScroll}
         scrollEventThrottle={16}
         style={styles.flex}
       >
-        {SLIDES.map((slide) => (
-          <View key={slide.key} style={[styles.slide, { width }]}>
+        {SLIDES.map((slide, i) => (
+          <View
+            key={slide.key}
+            style={[styles.slide, { width }]}
+            // Keeps slides laid out at full width so paging and scrollTo work.
+            accessibilityLabel={`Slide ${i + 1} of ${SLIDES.length}`}
+          >
             <View style={styles.illustrationWrap}>
               <OnboardingIllustration variant={slide.key} width={Math.min(width - 64, 320)} height={230} />
             </View>
@@ -122,7 +132,14 @@ export default function OnboardingScreen() {
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.lg }]}>
         <View style={styles.dots}>
           {dotState.map((active, i) => (
-            <View key={i} style={[styles.dot, active ? styles.dotActive : null]} />
+            <Pressable
+              key={i}
+              onPress={() => goToSlide(i)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`Go to slide ${i + 1}`}
+              style={[styles.dot, active ? styles.dotActive : null]}
+            />
           ))}
         </View>
         <Button
@@ -165,7 +182,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   slide: {
-    flex: 1,
+    // Do not use flex here: it makes the slides shrink to one screen width,
+    // so the carousel has nothing to scroll.
+    flexShrink: 0,
     paddingHorizontal: spacing.xl,
   },
   illustrationWrap: {

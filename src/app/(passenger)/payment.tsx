@@ -34,6 +34,7 @@ export default function PaymentScreen() {
 
   const [methodId, setMethodId] = useState<PaymentMethodId>(ride?.paymentMethodId ?? defaultMethod);
   const [stage, setStage] = useState<'review' | 'processing' | 'paid'>('review');
+  const [failure, setFailure] = useState<string | undefined>();
 
   useEffect(() => {
     if (!ride) router.replace('/home');
@@ -46,12 +47,16 @@ export default function PaymentScreen() {
   const tripEnded = ride.status === 'completed';
   const method = PAYMENT_METHODS.find((m) => m.id === methodId) ?? PAYMENT_METHODS[0];
 
-  const pay = () => {
+  const pay = async () => {
     setStage('processing');
-    setTimeout(() => {
-      payRide(methodId);
+    setFailure(undefined);
+    const record = await payRide(methodId);
+    if (record) {
       setStage('paid');
-    }, 1400);
+      return;
+    }
+    setStage('review');
+    setFailure('The payment was not saved. Check your connection and try again.');
   };
 
   if (stage === 'paid' || record) {
@@ -110,15 +115,17 @@ export default function PaymentScreen() {
       edges={['top']}
       scroll
       footer={
-        <Button
-          label={`Pay ${formatCurrency(ride.fare.total)}`}
-          onPress={pay}
-          disabled={!tripEnded}
-          icon={Lock}
-        />
+                  <Button
+            label={`Pay ${formatCurrency(ride.fare.total)}`}
+            onPress={() => void pay()}
+            disabled={!tripEnded}
+            icon={Lock}
+          />
       }
     >
       <ScreenHeader title="Payment" onBack={() => router.back()} />
+
+      {failure ? <AlertBanner tone="danger" message={failure} /> : null}
 
       <View style={styles.amountCard}>
         <AppText variant="overline" color={palette.emerald200}>

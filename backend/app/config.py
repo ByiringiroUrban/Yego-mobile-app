@@ -1,0 +1,57 @@
+"""Runtime settings, read from the environment or backend/.env."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "Genda API"
+    environment: str = "development"
+
+    database_url: str = "sqlite+aiosqlite:///./genda.db"
+
+    jwt_secret: str = "dev-secret-change-me"
+    jwt_algorithm: str = "HS256"
+    jwt_expires_days: int = 30
+
+    otp_length: int = 6
+    otp_ttl_seconds: int = 300
+    otp_max_attempts: int = 5
+    allow_dev_otp: bool = True
+
+    # Login code request limits. They protect the SMS credit.
+    otp_cooldown_seconds: int = 60
+    otp_phone_max_per_hour: int = 5
+    otp_phone_max_per_day: int = 12
+    otp_ip_max_per_hour: int = 30
+    # True behind a proxy (Render, Fly): read the client IP from X-Forwarded-For.
+    trust_proxy_headers: bool = False
+
+    commission_rate: float = 0.18
+
+    sent_api_key: str = ""
+    sent_project_id: str = ""
+    sent_base_url: str = "https://api.sent.dm/v1"
+
+    cors_origins: str = "*"
+
+    @property
+    def sms_configured(self) -> bool:
+        return bool(self.sent_api_key and self.sent_project_id)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        if self.cors_origins.strip() == "*":
+            return ["*"]
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

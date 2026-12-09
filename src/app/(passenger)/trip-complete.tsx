@@ -40,7 +40,7 @@ export default function TripCompleteScreen() {
   const duration = ride.startedAt ? elapsedMinutes(ride) : ride.durationMin;
 
   const finish = () => {
-    rateRide(stars, review);
+    void rateRide(stars, review);
     setSubmitted(true);
     setTimeout(() => {
       clearRide();

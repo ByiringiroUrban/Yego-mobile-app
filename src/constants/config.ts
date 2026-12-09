@@ -15,6 +15,8 @@ export const SIM = {
   tripLegSeconds: 45,
   /** Interval of the ride simulation ticker. */
   tickMs: 1000,
+  /** How often the app reads the ride status from the API. */
+  pollMs: 3000,
   /** OTP shown on screen in this preview build. */
   demoOtp: '123456',
   demoPin: '2468',

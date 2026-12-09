@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Clock, Sparkles } from 'lucide-react-native';
-import { SIM } from '@/constants/config';
 import { colors, radius, spacing } from '@/constants/theme';
 import { AppText } from '@/components/ui/AppText';
 import { Button } from '@/components/ui/Button';
@@ -19,45 +18,62 @@ export default function OtpScreen() {
   const pendingPhone = useAuthStore((s) => s.pendingPhone);
   const pendingRole = useAuthStore((s) => s.pendingRole);
   const pendingRegistration = useAuthStore((s) => s.pendingRegistration);
+  const devCode = useAuthStore((s) => s.devCode);
   const verifyOtp = useAuthStore((s) => s.verifyOtp);
+  const resendOtp = useAuthStore((s) => s.resendOtp);
   const register = useAuthStore((s) => s.register);
 
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [verifying, setVerifying] = useState(false);
+  const [resending, setResending] = useState(false);
   const { remaining, canResend, restart } = useResendTimer(30);
 
-  const submit = (value = code) => {
+  const submit = async (value = code) => {
+    if (verifying) return;
     setVerifying(true);
     setError(undefined);
 
-    // Simulate a short network round trip so the loading state is real.
-    setTimeout(() => {
-      if (mode === 'register' && pendingRegistration) {
-        const created = register(pendingRegistration);
-        if (!created.ok) {
-          setError(created.error);
-          setVerifying(false);
-          return;
-        }
-      }
-      const result = verifyOtp(value);
-      setVerifying(false);
-      if (!result.ok) {
-        setError(result.error);
+    if (mode === 'register' && pendingRegistration) {
+      const created = register(pendingRegistration);
+      if (!created.ok) {
+        setError(created.error);
+        setVerifying(false);
         return;
       }
-      router.replace(pendingRole === 'driver' ? '/driver' : '/home');
-    }, 750);
+    }
+
+    const result = await verifyOtp(value);
+    setVerifying(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    router.replace(pendingRole === 'driver' ? '/driver' : '/home');
   };
 
   useEffect(() => {
     if (code.length === 6) {
-      const timeout = setTimeout(() => submit(code), 180);
+      const timeout = setTimeout(() => {
+        void submit(code);
+      }, 180);
       return () => clearTimeout(timeout);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
+
+  const resend = async () => {
+    setResending(true);
+    const result = await resendOtp();
+    setResending(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setError(undefined);
+    restart();
+    setCode('');
+  };
 
   return (
     <Screen edges={['top']} scroll avoidKeyboard>
@@ -86,9 +102,9 @@ export default function OtpScreen() {
 
       <View style={styles.resendRow}>
         {canResend ? (
-          <Pressable onPress={() => { restart(); setCode(''); }} hitSlop={8}>
+          <Pressable onPress={() => void resend()} hitSlop={8} disabled={resending}>
             <AppText variant="bodyStrong" color={colors.primary}>
-              Resend code
+              {resending ? 'Sending…' : 'Resend code'}
             </AppText>
           </Pressable>
         ) : (
@@ -102,32 +118,43 @@ export default function OtpScreen() {
       </View>
 
       <View style={styles.actions}>
-        <Button label="Verify" onPress={() => submit()} loading={verifying} disabled={code.length < 6} />
+        <Button
+          label="Verify"
+          onPress={() => void submit()}
+          loading={verifying}
+          disabled={code.length < 6}
+        />
         <Pressable onPress={() => router.back()} hitSlop={8} style={styles.changeNumber}>
           <AppText variant="caption" color={colors.textMuted}>
-            Wrong number? <AppText variant="bodyStrong" color={colors.primary}>Change it</AppText>
+            Wrong number?{' '}
+            <AppText variant="bodyStrong" color={colors.primary}>
+              Change it
+            </AppText>
           </AppText>
         </Pressable>
       </View>
 
-      <View style={styles.demoCard}>
-        <View style={styles.demoHeader}>
-          <Sparkles size={15} color={colors.primaryDark} strokeWidth={2.2} />
-          <AppText variant="label" color={colors.primaryDark}>
-            Demo code
+      {devCode ? (
+        <View style={styles.demoCard}>
+          <View style={styles.demoHeader}>
+            <Sparkles size={15} color={colors.primaryDark} strokeWidth={2.2} />
+            <AppText variant="label" color={colors.primaryDark}>
+              Demo code
+            </AppText>
+          </View>
+          <AppText variant="caption" color={colors.textSoft}>
+            The server sent no SMS, so it returned the code to the app. Turn this off with
+            ALLOW_DEV_OTP=false on the server.
           </AppText>
+          <Button
+            label={`Use ${devCode}`}
+            variant="secondary"
+            size="sm"
+            onPress={() => setCode(devCode)}
+            style={styles.demoButton}
+          />
         </View>
-        <AppText variant="caption" color={colors.textSoft}>
-          This preview build accepts any 6 digits. Use {SIM.demoOtp} to continue quickly.
-        </AppText>
-        <Button
-          label={`Use ${SIM.demoOtp}`}
-          variant="secondary"
-          size="sm"
-          onPress={() => setCode(SIM.demoOtp)}
-          style={styles.demoButton}
-        />
-      </View>
+      ) : null}
     </Screen>
   );
 }

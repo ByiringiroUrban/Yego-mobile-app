@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CircleCheck, Play, Ticket } from 'lucide-react-native';
-import { colors, palette, radius, spacing } from '@/constants/theme';
+import { Ticket } from 'lucide-react-native';
+import { colors, palette, spacing } from '@/constants/theme';
 import { AppText } from '@/components/ui/AppText';
 import { AlertBanner } from '@/components/ui/AlertBanner';
 import { Button } from '@/components/ui/Button';
@@ -18,32 +18,32 @@ import { formatCurrency } from '@/utils/format';
 export default function DriverVerifyScreen() {
   const insets = useSafeAreaInsets();
   const ride = useRideStore((s) => s.currentRide);
-  const checkTripCode = useRideStore((s) => s.checkTripCode);
-  const startTrip = useRideStore((s) => s.startTrip);
+  const verifyTripCode = useRideStore((s) => s.verifyTripCode);
 
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | undefined>();
-  const [verified, setVerified] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     if (!ride) {
       router.replace('/driver');
       return;
     }
+    // A correct code starts the trip on the server.
     if (ride.status === 'in_progress') router.replace('/driver/trip');
     else if (ride.status === 'completed') router.replace('/driver/complete');
   }, [ride]);
 
   if (!ride) return null;
 
-  const verify = () => {
-    const result = checkTripCode(code);
+  const verify = async () => {
+    setChecking(true);
+    const result = await verifyTripCode(code);
+    setChecking(false);
     if (!result.ok) {
       setError(result.error);
-      return;
+      setCode('');
     }
-    setError(undefined);
-    setVerified(true);
   };
 
   return (
@@ -52,23 +52,13 @@ export default function DriverVerifyScreen() {
       scroll
       avoidKeyboard
       footer={
-        verified ? (
-          <Button
-            label="Start trip"
-            icon={Play}
-            onPress={() => {
-              startTrip();
-              router.replace('/driver/trip');
-            }}
-          />
-        ) : (
-          <Button
-            label="Verify code"
-            onPress={verify}
-            disabled={code.length !== TRIP_CODE_LENGTH}
-            icon={Ticket}
-          />
-        )
+        <Button
+          label="Verify and start"
+          onPress={() => void verify()}
+          loading={checking}
+          disabled={code.length !== TRIP_CODE_LENGTH}
+          icon={Ticket}
+        />
       }
     >
       <ScreenHeader title="Trip start code" onBack={() => router.replace('/driver/pickup')} />
@@ -93,56 +83,42 @@ export default function DriverVerifyScreen() {
         </View>
       </Card>
 
-      {verified ? (
-        <View style={styles.success}>
-          <View style={styles.successIcon}>
-            <CircleCheck size={38} color={colors.success} strokeWidth={1.9} />
-          </View>
-          <AppText variant="h2" align="center">
-            Code verified
-          </AppText>
-          <AppText variant="body" color={colors.textMuted} align="center" style={styles.successText}>
-            You are with the right passenger. Confirm both of you are ready, then start the trip.
-          </AppText>
-        </View>
-      ) : (
-        <>
-          <View style={styles.heading}>
-            <AppText variant="h1" align="center">
-              Enter the passenger code
-            </AppText>
-            <AppText variant="body" color={colors.textMuted} align="center" style={styles.subtitle}>
-              Ask {ride.passengerName.split(' ')[0]} for the 4-digit trip code shown on their app.
-            </AppText>
-          </View>
+      <View style={styles.heading}>
+        <AppText variant="h1" align="center">
+          Enter the passenger code
+        </AppText>
+        <AppText variant="body" color={colors.textMuted} align="center" style={styles.subtitle}>
+          Ask {ride.passengerName.split(' ')[0]} for the 4-digit trip code shown on their app.
+        </AppText>
+      </View>
 
-          <CodeInput
-            length={TRIP_CODE_LENGTH}
-            value={code}
-            onChange={(value) => {
-              setCode(value);
-              if (error) setError(undefined);
-            }}
-            error={error}
-            autoFocus
-          />
+      <CodeInput
+        length={TRIP_CODE_LENGTH}
+        value={code}
+        onChange={(value) => {
+          setCode(value);
+          if (error) setError(undefined);
+        }}
+        error={error}
+        autoFocus
+      />
 
-          <AlertBanner
-            tone="info"
-            title="Preview hint"
-            message={`In this demo the passenger code is ${ride.tripCode}. In the live app only the passenger sees it.`}
-            style={styles.hint}
-          />
+      {ride.simulated ? (
+        <AlertBanner
+          tone="info"
+          title="Demo trip"
+          message={`This simulated ride accepts the code ${ride.tripCode}. On a real ride only the passenger sees the code.`}
+          style={styles.hint}
+        />
+      ) : null}
 
-          <Button
-            label="Passenger not here"
-            variant="ghost"
-            size="sm"
-            onPress={() => router.replace('/driver/pickup')}
-            style={styles.notHere}
-          />
-        </>
-      )}
+      <Button
+        label="Passenger not here"
+        variant="ghost"
+        size="sm"
+        onPress={() => router.replace('/driver/pickup')}
+        style={styles.notHere}
+      />
 
       <View style={{ height: insets.bottom }} />
     </Screen>
@@ -170,23 +146,6 @@ const styles = StyleSheet.create({
   },
   hint: {
     marginTop: spacing.xl,
-  },
-  success: {
-    alignItems: 'center',
-    marginTop: spacing.xxl,
-    gap: spacing.sm,
-  },
-  successIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: colors.successSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  successText: {
-    maxWidth: 300,
   },
   notHere: {
     marginTop: spacing.lg,

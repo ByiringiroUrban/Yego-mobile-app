@@ -154,7 +154,7 @@ export default function DriverPickupScreen() {
         <Button
           label="Arrived at pickup"
           onPress={() => {
-            driverArrived();
+            void driverArrived();
             router.replace('/driver/verify');
           }}
           style={{ marginBottom: Math.max(insets.bottom, spacing.sm) }}
@@ -164,7 +164,7 @@ export default function DriverPickupScreen() {
           variant="ghost"
           size="sm"
           onPress={() => {
-            cancelCurrentRide('driver_asked');
+            void cancelCurrentRide('driver_asked');
             router.replace('/driver');
           }}
         />

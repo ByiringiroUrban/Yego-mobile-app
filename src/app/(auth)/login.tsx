@@ -17,22 +17,28 @@ import type { UserRole } from '@/types';
 export default function LoginScreen() {
   const params = useLocalSearchParams<{ role?: string }>();
   const selectRole = useAuthStore((s) => s.selectRole);
-  const setPendingPhone = useAuthStore((s) => s.setPendingPhone);
+  const requestOtp = useAuthStore((s) => s.requestOtp);
 
   const role: UserRole = params.role === 'driver' ? 'driver' : 'passenger';
   const [dial, setDial] = useState('+250');
   const [phone, setPhone] = useState('');
   const [error, setError] = useState<string | undefined>();
+  const [sending, setSending] = useState(false);
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     const digits = phone.replace(/\D/g, '');
     if (digits.length < 8) {
       setError('Enter a valid phone number, e.g. 788 000 000.');
       return;
     }
     setError(undefined);
-    selectRole(role);
-    setPendingPhone(`${dial} ${digits}`, role);
+    setSending(true);
+    const result = await requestOtp(`${dial} ${digits}`, role);
+    setSending(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
     router.push({ pathname: '/otp', params: { role, mode: 'login' } });
   };
 
@@ -77,7 +83,13 @@ export default function LoginScreen() {
           error={error}
         />
 
-        <Button label="Continue" onPress={handleContinue} icon={ArrowRight} iconPosition="right" />
+        <Button
+          label="Continue"
+          onPress={handleContinue}
+          icon={ArrowRight}
+          iconPosition="right"
+          loading={sending}
+        />
 
         <View style={styles.switchRow}>
           <Pressable
@@ -112,7 +124,7 @@ export default function LoginScreen() {
         <AlertBanner
           icon={Lock}
           tone="info"
-          message={`Preview build: any valid number works. The verification code is shown on the next screen.`}
+          message="We send a 6-digit code by SMS. While the server runs in preview mode, the code also shows on the next screen."
           style={styles.banner}
         />
       </View>

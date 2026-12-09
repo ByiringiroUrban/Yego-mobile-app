@@ -4,6 +4,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { EarningsEntry, EarningsSummary, Ride, VehicleCategoryId } from '@/types';
 import { MOCK_EARNINGS } from '@/services/mock/earnings';
 import { MOCK_DRIVER_SELF } from '@/services/mock/people';
+import { driverApi } from '@/services/api/driver';
+import { useAuthStore } from '@/store/auth/authStore';
 import { createId } from '@/utils/id';
 import { paymentLabel } from '@/constants/vehicles';
 
@@ -40,8 +42,16 @@ export const useDriverStore = create<DriverState>()(
       earningsPeriod: 'today',
       position: MOCK_DRIVER_SELF.position,
 
-      setOnline: (isOnline) => set({ isOnline }),
-      toggleOnline: () => set({ isOnline: !get().isOnline }),
+      setOnline: (isOnline) => {
+        set({ isOnline });
+        // The server decides which rides are offered to this driver.
+        if (!useAuthStore.getState().session) return;
+        const position = get().position;
+        void driverApi.setOnline(isOnline, position).catch(() => {
+          set({ isOnline: !isOnline });
+        });
+      },
+      toggleOnline: () => get().setOnline(!get().isOnline),
       setEarningsPeriod: (earningsPeriod) => set({ earningsPeriod }),
       setAvailability: (patch) => set({ availability: { ...get().availability, ...patch } }),
 

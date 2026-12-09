@@ -147,10 +147,7 @@ export default function DriverTripScreen() {
         <Button
           label="End trip"
           icon={Square}
-          onPress={() => {
-            endTrip();
-            router.replace('/driver/complete');
-          }}
+          onPress={() => void endTrip()}
           style={{ marginBottom: Math.max(insets.bottom, spacing.sm) }}
         />
       </View>

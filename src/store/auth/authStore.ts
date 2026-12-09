@@ -4,8 +4,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AuthSession, DriverProfile, Passenger, UserRole, VerificationStatus } from '@/types';
 import { driverDocumentTemplates } from '@/constants/vehicles';
 import { MOCK_DRIVER_SELF, MOCK_PASSENGER } from '@/services/mock/people';
+import { authApi } from '@/services/api/auth';
+import { ApiError, errorMessage, loadToken, saveToken } from '@/services/api/client';
+import { driverApi } from '@/services/api/driver';
+import { toDriverProfile, toPassenger } from '@/services/api/mappers';
+import type { ApiDriverState, ApiUser } from '@/services/api/types';
 import { initialsOf } from '@/utils/format';
-import { createId } from '@/utils/id';
 
 export interface RegistrationInput {
   fullName: string;
@@ -30,6 +34,11 @@ export interface DriverRegistrationInput {
   vehicleColor: string;
 }
 
+interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
+
 interface AuthState {
   hasOnboarded: boolean;
   role: UserRole;
@@ -40,19 +49,26 @@ interface AuthState {
   pendingPhone: string;
   pendingRole: UserRole;
   pendingRegistration: RegistrationInput | null;
+  /** Code the server returned while ALLOW_DEV_OTP is on. Null with real SMS. */
+  devCode: string | null;
   hydrating: boolean;
 
   completeOnboarding: () => void;
   selectRole: (role: UserRole) => void;
   setPendingPhone: (phone: string, role: UserRole) => void;
-  signIn: (phone: string) => void;
-  verifyOtp: (code: string) => { ok: boolean; error?: string };
-  register: (input: RegistrationInput) => { ok: boolean; error?: string };
-  registerDriver: (input: DriverRegistrationInput) => void;
+  /** Ask the server for a login code. */
+  requestOtp: (phone: string, role: UserRole) => Promise<ActionResult>;
+  /** Ask again for the code, for the pending phone. */
+  resendOtp: () => Promise<ActionResult>;
+  verifyOtp: (code: string) => Promise<ActionResult>;
+  register: (input: RegistrationInput) => ActionResult;
+  registerDriver: (input: DriverRegistrationInput) => Promise<void>;
   updatePassenger: (patch: Partial<Passenger>) => void;
   updateDriver: (patch: Partial<DriverProfile>) => void;
   setVerificationStatus: (status: VerificationStatus) => void;
-  signOut: () => void;
+  signOut: () => Promise<void>;
+  /** Read the saved token and refresh the profile from the server. */
+  restore: () => Promise<void>;
   resetOnboarding: () => void;
 }
 
@@ -85,144 +101,250 @@ const initialDriver: DriverProfile = {
   online: false,
 };
 
+/** Driver extras (vehicle, documents) live on the driver endpoints. */
+async function fetchDriverState(): Promise<ApiDriverState | null> {
+  try {
+    return await driverApi.state();
+  } catch {
+    return null;
+  }
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set, get) => ({
-      hasOnboarded: false,
-      role: 'passenger',
-      session: null,
-      passenger: initialPassenger,
-      driver: initialDriver,
-      pendingPhone: '',
-      pendingRole: 'passenger',
-      pendingRegistration: null,
-      hydrating: true,
-
-      completeOnboarding: () => set({ hasOnboarded: true }),
-
-      selectRole: (role) => set({ role }),
-
-      setPendingPhone: (phone, role) => set({ pendingPhone: phone, pendingRole: role }),
-
-      signIn: (phone) => {
-        const { pendingRole, passenger, driver } = get();
-        const userId = pendingRole === 'driver' ? driver.id : passenger.id;
+    (set, get) => {
+      const applyUser = async (user: ApiUser, session?: AuthSession) => {
+        const role: UserRole = user.role === 'driver' ? 'driver' : 'passenger';
+        const state = role === 'driver' ? await fetchDriverState() : null;
         set({
-          session: {
-            userId,
-            role: pendingRole,
-            phone,
+          role,
+          session: session ?? {
+            userId: user.id,
+            role,
+            phone: user.phone,
             signedInAt: new Date().toISOString(),
           },
-          role: pendingRole,
-          pendingPhone: phone,
+          passenger: toPassenger(user),
+          driver: toDriverProfile(user, get().driver, state ?? undefined),
           hasOnboarded: true,
         });
-      },
+      };
 
-      verifyOtp: (code) => {
-        if (code.replace(/\D/g, '').length !== 6) {
-          return { ok: false, error: 'Enter the 6-digit code we sent you.' };
-        }
-        get().signIn(get().pendingPhone);
-        return { ok: true };
-      },
+      return {
+        hasOnboarded: false,
+        role: 'passenger',
+        session: null,
+        passenger: initialPassenger,
+        driver: initialDriver,
+        pendingPhone: '',
+        pendingRole: 'passenger',
+        pendingRegistration: null,
+        devCode: null,
+        hydrating: true,
 
-      register: ({ fullName, phone, email, role, pin }) => {
-        if (fullName.trim().length < 3) {
-          return { ok: false, error: 'Please enter your full name.' };
-        }
-        if (phone.replace(/\D/g, '').length < 8) {
-          return { ok: false, error: 'Enter a valid phone number.' };
-        }
-        if (pin && pin.length !== 4) {
-          return { ok: false, error: 'Your PIN must be 4 digits.' };
-        }
+        completeOnboarding: () => set({ hasOnboarded: true }),
 
-        if (role === 'passenger') {
-          set({
-            passenger: {
-              ...get().passenger,
-              id: createId('psg'),
-              fullName: fullName.trim(),
-              firstName: fullName.trim().split(' ')[0],
-              initials: initialsOf(fullName),
-              phone: phone.replace(/\s+/g, ' ').trim(),
-              email: email?.trim() || undefined,
-              rating: 5,
-              totalTrips: 0,
-              memberSince: new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
-            },
-            pendingPhone: phone,
-            pendingRole: 'passenger',
-            hasOnboarded: true,
-          });
-        } else {
+        selectRole: (role) => set({ role }),
+
+        setPendingPhone: (phone, role) => set({ pendingPhone: phone, pendingRole: role }),
+
+        requestOtp: async (phone, role) => {
+          const clean = phone.replace(/\s+/g, ' ').trim();
+          set({ pendingPhone: clean, pendingRole: role, role });
+          try {
+            const sent = await authApi.requestOtp(clean, role);
+            set({ devCode: sent.devCode ?? null });
+            return { ok: true };
+          } catch (error) {
+            return { ok: false, error: errorMessage(error, 'Could not send the code. Try again.') };
+          }
+        },
+
+        resendOtp: async () => {
+          const { pendingPhone, pendingRole } = get();
+          if (!pendingPhone) return { ok: false, error: 'Enter your phone number again.' };
+          try {
+            const sent = await authApi.requestOtp(pendingPhone, pendingRole);
+            set({ devCode: sent.devCode ?? null });
+            return { ok: true };
+          } catch (error) {
+            return { ok: false, error: errorMessage(error, 'Could not send the code. Try again.') };
+          }
+        },
+
+        verifyOtp: async (code) => {
+          const { pendingPhone, pendingRegistration } = get();
+          if (!pendingPhone) return { ok: false, error: 'Enter your phone number again.' };
+          if (code.replace(/\D/g, '').length !== 6) {
+            return { ok: false, error: 'Enter the 6-digit code we sent you.' };
+          }
+
+          try {
+            const result = await authApi.verifyOtp(pendingPhone, code.trim());
+            await saveToken(result.token);
+
+            let user = result.user;
+            if (pendingRegistration) {
+              try {
+                user = await authApi.updateMe({
+                  fullName: pendingRegistration.fullName,
+                  email: pendingRegistration.email ?? null,
+                });
+              } catch {
+                /* The account exists; the name can be added later in the profile. */
+              }
+              set({ pendingRegistration: null });
+            }
+
+            set({ devCode: null });
+            await applyUser(user);
+            return { ok: true };
+          } catch (error) {
+            return { ok: false, error: errorMessage(error, 'That code is not correct.') };
+          }
+        },
+
+        register: ({ fullName, phone, email, role, pin }) => {
+          if (fullName.trim().length < 3) {
+            return { ok: false, error: 'Please enter your full name.' };
+          }
+          if (phone.replace(/\D/g, '').length < 8) {
+            return { ok: false, error: 'Enter a valid phone number.' };
+          }
+          if (pin && pin.length !== 4) {
+            return { ok: false, error: 'Your PIN must be 4 digits.' };
+          }
+          // The account is made by the server when the code is correct.
+          set({ pendingRegistration: { fullName: fullName.trim(), phone, email, role, pin } });
+          return { ok: true };
+        },
+
+        registerDriver: async (input) => {
+          const fullName = input.fullName.trim();
           set({
             driver: {
               ...get().driver,
-              id: createId('drv'),
-              fullName: fullName.trim(),
-              firstName: fullName.trim().split(' ')[0],
+              fullName,
+              firstName: fullName.split(' ')[0] || fullName,
               initials: initialsOf(fullName),
-              phone: phone.trim(),
-              email: email?.trim() || undefined,
-              rating: 5,
-              totalTrips: 0,
-              memberSince: new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
+              phone: input.phone,
+              email: input.email?.trim() || undefined,
+              nationalId: input.nationalId,
+              licenceNumber: input.licenceNumber,
+              district: input.district,
               verificationStatus: 'pending',
+              vehicle: {
+                ...get().driver.vehicle,
+                categoryId: input.categoryId,
+                make: input.vehicleMake,
+                model: input.vehicleModel,
+                plate: input.vehiclePlate.toUpperCase(),
+                year: Number(input.vehicleYear) || 2020,
+                color: input.vehicleColor,
+              },
             },
-            pendingPhone: phone,
-            pendingRole: 'driver',
-            hasOnboarded: true,
           });
-        }
-        return { ok: true };
-      },
 
-      registerDriver: (input) => {
-        const fullName = input.fullName.trim();
-        set({
-          driver: {
-            ...get().driver,
-            fullName,
-            firstName: fullName.split(' ')[0] || fullName,
-            initials: initialsOf(fullName),
-            phone: input.phone,
-            email: input.email?.trim() || undefined,
-            nationalId: input.nationalId,
-            licenceNumber: input.licenceNumber,
-            district: input.district,
-            verificationStatus: 'pending',
-            vehicle: {
-              ...get().driver.vehicle,
+          if (!get().session) return;
+          try {
+            const user = await driverApi.updateProfile({
+              fullName,
+              email: input.email?.trim() || null,
+              nationalId: input.nationalId,
+              licenceNumber: input.licenceNumber,
+              district: input.district,
+              vehicleMake: input.vehicleMake,
+              vehicleModel: input.vehicleModel,
+              vehiclePlate: input.vehiclePlate,
+              vehicleColor: input.vehicleColor,
+              vehicleYear: Number(input.vehicleYear) || 2020,
               categoryId: input.categoryId,
-              make: input.vehicleMake,
-              model: input.vehicleModel,
-              plate: input.vehiclePlate.toUpperCase(),
-              year: Number(input.vehicleYear) || 2020,
-              color: input.vehicleColor,
-            },
-          },
-        });
-      },
+            });
+            set({ driver: toDriverProfile(user, get().driver), passenger: toPassenger(user) });
+          } catch (error) {
+            if (error instanceof ApiError) {
+              // Keep the local copy; the driver can save again from the profile.
+              console.warn('[genda] driver profile not saved:', error.message);
+            }
+          }
+        },
 
-      updatePassenger: (patch) => set({ passenger: { ...get().passenger, ...patch } }),
+        updatePassenger: (patch) => {
+          const next = { ...get().passenger, ...patch };
+          set({ passenger: next });
+          if (!get().session) return;
+          if (patch.fullName !== undefined || patch.email !== undefined) {
+            void authApi
+              .updateMe({
+                ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
+                ...(patch.email !== undefined ? { email: patch.email ?? null } : {}),
+              })
+              .catch(() => undefined);
+          }
+        },
 
-      updateDriver: (patch) => set({ driver: { ...get().driver, ...patch } }),
+        updateDriver: (patch) => {
+          const next = { ...get().driver, ...patch };
+          set({ driver: next });
+          if (!get().session) return;
 
-      setVerificationStatus: (verificationStatus) =>
-        set({ driver: { ...get().driver, verificationStatus } }),
+          const body: Parameters<typeof driverApi.updateProfile>[0] = {};
+          if (patch.fullName !== undefined) body.fullName = patch.fullName;
+          if (patch.email !== undefined) body.email = patch.email ?? null;
+          if (patch.nationalId !== undefined) body.nationalId = patch.nationalId;
+          if (patch.licenceNumber !== undefined) body.licenceNumber = patch.licenceNumber;
+          if (patch.district !== undefined) body.district = patch.district;
+          if (patch.vehicle) {
+            body.vehicleMake = patch.vehicle.make;
+            body.vehicleModel = patch.vehicle.model;
+            body.vehiclePlate = patch.vehicle.plate;
+            body.vehicleColor = patch.vehicle.color;
+            body.vehicleYear = patch.vehicle.year;
+            body.categoryId = patch.vehicle.categoryId;
+          }
+          if (Object.keys(body).length === 0) return;
+          void driverApi.updateProfile(body).catch(() => undefined);
+        },
 
-      signOut: () =>
-        set({
-          session: null,
-          hasOnboarded: true,
-          pendingPhone: '',
-        }),
+        setVerificationStatus: (verificationStatus) =>
+          set({ driver: { ...get().driver, verificationStatus } }),
 
-      resetOnboarding: () => set({ hasOnboarded: false, session: null }),
-    }),
+        signOut: async () => {
+          await saveToken(null);
+          set({
+            session: null,
+            hasOnboarded: true,
+            pendingPhone: '',
+            pendingRegistration: null,
+            devCode: null,
+            passenger: initialPassenger,
+            driver: initialDriver,
+          });
+        },
+
+        restore: async () => {
+          try {
+            const token = await loadToken();
+            if (!token) {
+              set({ session: null });
+              return;
+            }
+            const user = await authApi.me();
+            await applyUser(user);
+          } catch (error) {
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+              await saveToken(null);
+              set({ session: null });
+            }
+            // Server unreachable: keep the saved session so the app still opens.
+          } finally {
+            set({ hydrating: false });
+          }
+        },
+
+        resetOnboarding: () => set({ hasOnboarded: false, session: null }),
+      };
+    },
     {
       name: 'genda-auth',
       storage: createJSONStorage(() => AsyncStorage),
@@ -237,7 +359,7 @@ export const useAuthStore = create<AuthState>()(
       }),
       onRehydrateStorage: () => () => {
         // Runs once persisted state (or the absence of it) has been resolved.
-        useAuthStore.setState({ hydrating: false });
+        void useAuthStore.getState().restore();
       },
     },
   ),
