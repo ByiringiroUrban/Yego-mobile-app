@@ -1,8 +1,36 @@
 """Runtime settings, read from the environment or backend/.env."""
 
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _async_postgres_url(url: str) -> str:
+    """Accept a Neon/libpq URL and make it usable by the async engine.
+
+    Neon copies `postgresql://...?sslmode=require&channel_binding=require`.
+    SQLAlchemy needs the async driver name, and asyncpg does not know the
+    libpq-only query parameters, so rename or drop them.
+    """
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+    if not url.startswith("postgresql+asyncpg://"):
+        return url
+
+    parts = urlsplit(url)
+    query: list[tuple[str, str]] = []
+    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        if key == "sslmode":
+            # libpq mode names mean the same thing to asyncpg.
+            key, value = "ssl", value
+        elif key in {"channel_binding", "options", "target_session_attrs"}:
+            continue
+        query.append((key, value))
+    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 class Settings(BaseSettings):
@@ -12,6 +40,11 @@ class Settings(BaseSettings):
     environment: str = "development"
 
     database_url: str = "sqlite+aiosqlite:///./genda.db"
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_database_url(cls, value: str) -> str:
+        return _async_postgres_url(value.strip())
 
     jwt_secret: str = "dev-secret-change-me"
     jwt_algorithm: str = "HS256"

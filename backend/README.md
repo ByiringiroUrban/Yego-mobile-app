@@ -35,13 +35,16 @@ Open http://127.0.0.1:8000/docs.
 
 ## Database
 
-Set `DATABASE_URL` to the Neon connection string, with the async driver name:
+Paste the connection string from the Neon dashboard into `DATABASE_URL`. The app
+accepts it exactly as Neon gives it:
 
 ```
-postgresql+asyncpg://USER:PASSWORD@ep-xxx-pooler.eu-central-1.aws.neon.tech/genda?ssl=require
+postgresql://USER:PASSWORD@ep-xxx-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require
 ```
 
-Use the `-pooler` host so Neon can reuse connections. Then run `python -m app.cli init`
+`app/config.py` adds the async driver name (`+asyncpg`) and changes the libpq
+parameters (`sslmode`, `channel_binding`) to the ones asyncpg understands. Use the
+`-pooler` host so Neon can reuse connections. Then run `python -m app.cli init`
 once to build the schema and add the demo rows.
 
 ### Schema changes (Alembic)

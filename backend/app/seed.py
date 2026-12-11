@@ -91,6 +91,8 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             languages=["en", "rw"],
         )
         session.add(passenger)
+        # Postgres enforces the foreign key at once, so write the user first.
+        await session.flush()
         created["users"] += 1
         session.add_all(
             [
@@ -124,6 +126,7 @@ async def seed(session: AsyncSession) -> dict[str, int]:
             last_lng=30.1016,
         )
         session.add(driver)
+        await session.flush()
         created["users"] += 1
         session.add(
             Vehicle(

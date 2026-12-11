@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 /** Port the FastAPI server listens on (backend/.env and README). */
-const PORT = 8010;
+const PORT = 8000;
 
 /**
  * Host of the machine that runs `expo start`. On a phone this is the only
@@ -20,7 +20,7 @@ function devHost(): string | null {
  *
  * Set EXPO_PUBLIC_API_URL to use a deployed server, for example
  * `EXPO_PUBLIC_API_URL=https://genda-api.onrender.com`. Without it the app
- * talks to the local server on port 8010.
+ * talks to the local server on port 8000.
  */
 export const API_BASE_URL: string = (() => {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.trim();
