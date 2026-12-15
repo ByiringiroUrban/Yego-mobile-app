@@ -35,7 +35,7 @@ export default function TripCompleteScreen() {
 
   if (!ride) return null;
 
-  const driver = driverById(ride.driverId);
+  const driver = ride.driver ?? driverById(ride.driverId);
   const category = VEHICLE_CATEGORY_MAP[ride.categoryId];
   const duration = ride.startedAt ? elapsedMinutes(ride) : ride.durationMin;
 

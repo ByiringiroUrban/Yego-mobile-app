@@ -1,15 +1,25 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { AuthSession, DriverProfile, Passenger, UserRole, VerificationStatus } from '@/types';
+import type {
+  AuthSession,
+  DriverProfile,
+  Passenger,
+  UserRole,
+  VehicleCategoryId,
+  VerificationStatus,
+} from '@/types';
 import { driverDocumentTemplates } from '@/constants/vehicles';
 import { MOCK_DRIVER_SELF, MOCK_PASSENGER } from '@/services/mock/people';
 import { authApi } from '@/services/api/auth';
 import { ApiError, errorMessage, loadToken, saveToken } from '@/services/api/client';
 import { driverApi } from '@/services/api/driver';
 import { toDriverProfile, toPassenger } from '@/services/api/mappers';
+import { useDriverStore } from '@/store/driver/driverStore';
 import type { ApiDriverState, ApiUser } from '@/services/api/types';
 import { initialsOf } from '@/utils/format';
+
+const CATEGORY_IDS: VehicleCategoryId[] = ['moto', 'economy', 'comfort', 'premium'];
 
 export interface RegistrationInput {
   fullName: string;
@@ -116,6 +126,20 @@ export const useAuthStore = create<AuthState>()(
       const applyUser = async (user: ApiUser, session?: AuthSession) => {
         const role: UserRole = user.role === 'driver' ? 'driver' : 'passenger';
         const state = role === 'driver' ? await fetchDriverState() : null;
+        if (state) {
+          // The server is the source of truth for online state and availability.
+          const categories = state.availability.categories.filter((id): id is VehicleCategoryId =>
+            CATEGORY_IDS.includes(id as VehicleCategoryId),
+          );
+          useDriverStore.setState((current) => ({
+            isOnline: state.online,
+            availability: {
+              autoAccept: state.availability.autoAccept,
+              categories: categories.length > 0 ? categories : current.availability.categories,
+              maxPickupKm: state.availability.maxPickupKm,
+            },
+          }));
+        }
         set({
           role,
           session: session ?? {

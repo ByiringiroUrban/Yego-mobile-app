@@ -54,6 +54,27 @@ class RatingOut(CamelModel):
     created_at: str
 
 
+class VehicleOut(CamelModel):
+    id: str
+    category_id: str
+    make: str
+    model: str
+    plate: str
+    color: str
+    year: int
+
+
+class RideDriverOut(CamelModel):
+    id: str
+    full_name: str
+    initials: str
+    rating: float
+    total_trips: int
+    phone: str
+    avatar_color: str
+    vehicle: VehicleOut | None = None
+
+
 class RideOut(CamelModel):
     id: str
     reference: str
@@ -62,6 +83,7 @@ class RideOut(CamelModel):
     passenger_initials: str
     passenger_rating: float
     driver_id: str | None = None
+    driver: RideDriverOut | None = None
     category_id: str
     pickup: PlaceOut
     destination: PlaceOut
@@ -227,16 +249,6 @@ class OnlineIn(CamelModel):
     online: bool
     latitude: float | None = None
     longitude: float | None = None
-
-
-class VehicleOut(CamelModel):
-    id: str
-    category_id: str
-    make: str
-    model: str
-    plate: str
-    color: str
-    year: int
 
 
 class DocumentOut(CamelModel):

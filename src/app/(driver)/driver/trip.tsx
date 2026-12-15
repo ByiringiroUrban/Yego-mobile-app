@@ -22,6 +22,7 @@ export default function DriverTripScreen() {
   const insets = useSafeAreaInsets();
   const ride = useRideStore((s) => s.currentRide);
   const endTrip = useRideStore((s) => s.endTrip);
+  const clearRide = useRideStore((s) => s.clearRide);
   const [contact, setContact] = useState<'call' | 'chat' | null>(null);
 
   useEffect(() => {
@@ -29,8 +30,11 @@ export default function DriverTripScreen() {
       router.replace('/driver');
       return;
     }
-    if (ride.status === 'completed') router.replace('/driver/complete');
-  }, [ride]);
+    if (ride.status === 'cancelled') {
+      clearRide();
+      router.replace('/driver');
+    } else if (ride.status === 'completed') router.replace('/driver/complete');
+  }, [clearRide, ride]);
 
   if (!ride) return null;
 

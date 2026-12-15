@@ -47,7 +47,7 @@ export default function RideDetailScreen() {
     );
   }
 
-  const driver = driverById(ride.driverId);
+  const driver = ride.driver ?? driverById(ride.driverId);
   const category = VEHICLE_CATEGORY_MAP[ride.categoryId];
   const payment = PAYMENT_METHOD_MAP[ride.paymentMethodId];
   const route = buildRoute(ride.pickup, ride.destination, 7);

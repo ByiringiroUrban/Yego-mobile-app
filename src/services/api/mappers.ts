@@ -1,5 +1,6 @@
 import type {
   CancellationReason,
+  Driver,
   DriverProfile,
   Passenger,
   PaymentMethodId,
@@ -27,6 +28,45 @@ export function toPlace(raw: ApiRide['pickup']): Place {
   };
 }
 
+function toRideDriver(raw: ApiRide): Driver | undefined {
+  if (!raw.driver) return undefined;
+  const parts = raw.driver.fullName.split(' ');
+  return {
+    id: raw.driver.id,
+    firstName: parts[0] || raw.driver.fullName,
+    lastName: parts.slice(1).join(' '),
+    fullName: raw.driver.fullName,
+    initials: raw.driver.initials,
+    avatarColor: raw.driver.avatarColor,
+    phone: raw.driver.phone,
+    rating: raw.driver.rating,
+    totalTrips: raw.driver.totalTrips,
+    yearsActive: 0,
+    vehicle: raw.driver.vehicle
+      ? {
+          id: raw.driver.vehicle.id,
+          categoryId: raw.driver.vehicle.categoryId as VehicleCategoryId,
+          make: raw.driver.vehicle.make,
+          model: raw.driver.vehicle.model,
+          plate: raw.driver.vehicle.plate,
+          color: raw.driver.vehicle.color,
+          year: raw.driver.vehicle.year,
+        }
+      : {
+          id: '',
+          categoryId: raw.categoryId as VehicleCategoryId,
+          make: '',
+          model: '',
+          plate: '',
+          color: '',
+          year: 0,
+        },
+    position: raw.driverPosition,
+    verified: true,
+    languages: [],
+  };
+}
+
 export function toRide(raw: ApiRide): Ride {
   return {
     id: raw.id,
@@ -36,6 +76,7 @@ export function toRide(raw: ApiRide): Ride {
     passengerInitials: raw.passengerInitials,
     passengerRating: raw.passengerRating,
     driverId: raw.driverId ?? '',
+    driver: toRideDriver(raw),
     categoryId: raw.categoryId as VehicleCategoryId,
     pickup: toPlace(raw.pickup),
     destination: toPlace(raw.destination),

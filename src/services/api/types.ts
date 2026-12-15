@@ -54,6 +54,17 @@ export interface ApiDriverState {
   };
 }
 
+export interface ApiRideDriver {
+  id: string;
+  fullName: string;
+  initials: string;
+  rating: number;
+  totalTrips: number;
+  phone: string;
+  avatarColor: string;
+  vehicle: ApiVehicle | null;
+}
+
 export interface ApiRide {
   id: string;
   reference: string;
@@ -62,6 +73,7 @@ export interface ApiRide {
   passengerInitials: string;
   passengerRating: number;
   driverId: string | null;
+  driver?: ApiRideDriver | null;
   categoryId: string;
   pickup: {
     id: string;

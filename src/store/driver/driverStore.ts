@@ -53,7 +53,15 @@ export const useDriverStore = create<DriverState>()(
       },
       toggleOnline: () => get().setOnline(!get().isOnline),
       setEarningsPeriod: (earningsPeriod) => set({ earningsPeriod }),
-      setAvailability: (patch) => set({ availability: { ...get().availability, ...patch } }),
+      setAvailability: (patch) => {
+        const previous = get().availability;
+        const next = { ...previous, ...patch };
+        set({ availability: next });
+        if (!useAuthStore.getState().session) return;
+        void driverApi.setAvailability(next).catch(() => {
+          set({ availability: previous });
+        });
+      },
 
       recordCompletedTrip: (ride) => {
         const { session } = get();

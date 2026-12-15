@@ -19,7 +19,7 @@ export default function LoginScreen() {
   const selectRole = useAuthStore((s) => s.selectRole);
   const requestOtp = useAuthStore((s) => s.requestOtp);
 
-  const role: UserRole = params.role === 'driver' ? 'driver' : 'passenger';
+  const [role, setRole] = useState<UserRole>(params.role === 'driver' ? 'driver' : 'passenger');
   const [dial, setDial] = useState('+250');
   const [phone, setPhone] = useState('');
   const [error, setError] = useState<string | undefined>();
@@ -93,7 +93,11 @@ export default function LoginScreen() {
 
         <View style={styles.switchRow}>
           <Pressable
-            onPress={() => selectRole(role === 'driver' ? 'passenger' : 'driver')}
+            onPress={() => {
+              const next: UserRole = role === 'driver' ? 'passenger' : 'driver';
+              setRole(next);
+              selectRole(next);
+            }}
             hitSlop={6}
           >
             <AppText variant="caption" color={colors.primary}>

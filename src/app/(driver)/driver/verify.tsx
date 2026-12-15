@@ -19,6 +19,7 @@ export default function DriverVerifyScreen() {
   const insets = useSafeAreaInsets();
   const ride = useRideStore((s) => s.currentRide);
   const verifyTripCode = useRideStore((s) => s.verifyTripCode);
+  const clearRide = useRideStore((s) => s.clearRide);
 
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | undefined>();
@@ -29,10 +30,15 @@ export default function DriverVerifyScreen() {
       router.replace('/driver');
       return;
     }
+    if (ride.status === 'cancelled') {
+      clearRide();
+      router.replace('/driver');
+      return;
+    }
     // A correct code starts the trip on the server.
     if (ride.status === 'in_progress') router.replace('/driver/trip');
     else if (ride.status === 'completed') router.replace('/driver/complete');
-  }, [ride]);
+  }, [clearRide, ride]);
 
   if (!ride) return null;
 

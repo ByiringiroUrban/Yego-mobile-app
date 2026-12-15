@@ -127,6 +127,8 @@ export interface Ride {
   passengerInitials: string;
   passengerRating: number;
   driverId: string;
+  /** The real driver from the server, when one is assigned. */
+  driver?: Driver;
   categoryId: VehicleCategoryId;
   pickup: Place;
   destination: Place;

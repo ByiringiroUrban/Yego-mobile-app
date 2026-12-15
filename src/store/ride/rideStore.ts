@@ -34,6 +34,13 @@ interface ActionResult {
   error?: string;
 }
 
+const OFFER_DECLINED_MS = 10 * 60 * 1000;
+/** Rides this driver rejected or let expire, so polling does not offer them again. */
+const declinedOffers = new Map<string, number>();
+
+const isOpenRide = (ride: Ride | null): boolean =>
+  ride !== null && !['completed', 'cancelled'].includes(ride.status);
+
 interface RideState {
   currentRide: Ride | null;
   history: Ride[];
@@ -58,7 +65,7 @@ interface RideState {
   refreshOffers: () => Promise<void>;
   acceptOffer: () => Promise<ActionResult>;
   declineOffer: () => void;
-  driverArrived: () => Promise<void>;
+  driverArrived: () => Promise<ActionResult>;
   verifyTripCode: (code: string) => Promise<ActionResult>;
   endTrip: () => Promise<void>;
 
@@ -184,6 +191,7 @@ export const useRideStore = create<RideState>()((set, get) => ({
         currentRide: paidRide,
         payments: [record, ...get().payments.filter((item) => item.id !== record.id)],
       });
+      await get().refreshHistory();
       return record;
     } catch (error) {
       set({ error: errorMessage(error, 'The payment was not saved. Try again.') });
@@ -196,7 +204,8 @@ export const useRideStore = create<RideState>()((set, get) => ({
     if (!currentRide) return;
     try {
       const raw = await ridesApi.rate(currentRide.id, stars, review);
-      set({ currentRide: toRide(raw) });
+      // The rating screen clears the ride right after this call; do not put it back.
+      if (get().currentRide?.id === raw.id) set({ currentRide: toRide(raw) });
       await get().refreshHistory();
     } catch (error) {
       set({ error: errorMessage(error, 'Could not save your rating.') });
@@ -249,10 +258,30 @@ export const useRideStore = create<RideState>()((set, get) => ({
   refreshOffers: async () => {
     const session = useAuthStore.getState().session;
     if (!session || session.role !== 'driver' || get().isDemoRequest) return;
-    if (get().currentRide) return;
+    if (isOpenRide(get().currentRide)) return;
 
     try {
-      const list = (await driverApi.offers()).map(toOffer);
+      const now = Date.now();
+      const currentOffer = get().offer;
+      let list = (await driverApi.offers()).map(toOffer).filter((item) => {
+        const until = declinedOffers.get(item.id);
+        if (until === undefined) return true;
+        if (until > now) return false;
+        declinedOffers.delete(item.id);
+        return true;
+      });
+
+      if (currentOffer) {
+        if (currentOffer.expiresAt > now && list.some((item) => item.id === currentOffer.id)) {
+          // Keep the same object while the server lists the same ride again, so
+          // the countdown does not restart every time the app polls.
+          list = list.map((item) => (item.id === currentOffer.id ? currentOffer : item));
+        } else if (currentOffer.expiresAt <= now) {
+          declinedOffers.set(currentOffer.id, now + OFFER_DECLINED_MS);
+          list = list.filter((item) => item.id !== currentOffer.id);
+        }
+      }
+
       set({ offers: list, offer: list[0] ?? null });
     } catch {
       /* Keep the list as it is. */
@@ -270,8 +299,9 @@ export const useRideStore = create<RideState>()((set, get) => ({
 
     try {
       const raw = await driverApi.accept(offer.id);
+      const accepted = toRide(raw);
       set({
-        currentRide: toRide(raw),
+        currentRide: { ...accepted, pickupOrigin: accepted.pickupOrigin ?? accepted.driverPosition },
         offer: null,
         offers: get().offers.filter((item) => item.id !== offer.id),
         isDemoRequest: false,
@@ -289,13 +319,18 @@ export const useRideStore = create<RideState>()((set, get) => ({
       set({ currentRide: null, offer: null, offers: [], isDemoRequest: false });
       return;
     }
-    if (offer) void driverApi.decline(offer.id).catch(() => undefined);
+    if (offer) {
+      declinedOffers.set(offer.id, Date.now() + OFFER_DECLINED_MS);
+      void driverApi.decline(offer.id).catch(() => undefined);
+    }
     set({ offer: null, offers: get().offers.filter((item) => item.id !== offer?.id) });
   },
 
   driverArrived: async () => {
     const ride = get().currentRide;
-    if (!ride || ride.status !== 'arriving') return;
+    if (!ride || ride.status !== 'arriving') {
+      return { ok: false, error: 'This ride is not on the way to pickup.' };
+    }
 
     if (ride.simulated) {
       set({
@@ -308,13 +343,17 @@ export const useRideStore = create<RideState>()((set, get) => ({
           etaMin: 0,
         },
       });
-      return;
+      return { ok: true };
     }
 
     try {
-      set({ currentRide: toRide(await driverApi.arrived(ride.id)) });
+      const arrived = toRide(await driverApi.arrived(ride.id));
+      set({ currentRide: { ...arrived, pickupOrigin: arrived.pickupOrigin ?? ride.pickupOrigin } });
+      return { ok: true };
     } catch (error) {
-      set({ error: errorMessage(error, 'Could not mark the pickup. Try again.') });
+      const message = errorMessage(error, 'Could not mark the pickup. Try again.');
+      set({ error: message });
+      return { ok: false, error: message };
     }
   },
 
@@ -379,8 +418,17 @@ export const useRideStore = create<RideState>()((set, get) => ({
         const sameStatus = fresh.status === currentRide.status;
         set({
           currentRide: sameStatus
-            ? { ...fresh, progress: currentRide.progress, driverPosition: currentRide.driverPosition }
-            : fresh,
+            ? {
+                ...fresh,
+                progress: currentRide.progress,
+                driverPosition: currentRide.driverPosition,
+                pickupOrigin: currentRide.pickupOrigin,
+              }
+            : {
+                ...fresh,
+                // Fix the start of the pickup route once, so the map path stays steady.
+                pickupOrigin: fresh.status === 'arriving' ? fresh.driverPosition : fresh.pickupOrigin,
+              },
         });
       } else {
         const raw = session.role === 'driver' ? await driverApi.activeRide() : await ridesApi.active();
@@ -397,8 +445,10 @@ export const useRideStore = create<RideState>()((set, get) => ({
     if (session.role === 'driver') await get().refreshOffers();
   },
 
-  resetAll: () =>
-    set({ currentRide: null, offer: null, offers: [], history: [], payments: [], isDemoRequest: false }),
+  resetAll: () => {
+    declinedOffers.clear();
+    set({ currentRide: null, offer: null, offers: [], history: [], payments: [], isDemoRequest: false });
+  },
 }));
 
 export const activeRide = (ride: Ride | null) =>

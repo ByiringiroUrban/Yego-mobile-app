@@ -44,7 +44,7 @@ export default function ActiveRideScreen() {
 
   if (!ride) return null;
 
-  const driver = driverById(ride.driverId);
+  const driver = ride.driver ?? driverById(ride.driverId);
   const category = VEHICLE_CATEGORY_MAP[ride.categoryId];
   const route = tripRoute(ride);
 

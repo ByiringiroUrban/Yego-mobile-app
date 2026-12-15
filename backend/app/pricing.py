@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,7 +10,8 @@ from app.config import settings
 
 
 def round_fare(amount: float) -> int:
-    return int(round(amount / 50.0) * 50)
+    """Round to the nearest 50 RWF, half up, like Math.round in the app."""
+    return int(math.floor(amount / 50.0 + 0.5) * 50)
 
 
 @dataclass(frozen=True)
@@ -50,11 +52,11 @@ def estimate_fare(
     time_amount = rule.per_min * max(duration, 0)
     surge_amount = (base + distance_amount + time_amount) * (surge - 1)
 
-    # Round the parts first, then add them, so the receipt always adds up.
-    parts = round_fare(base) + round_fare(distance_amount) + round_fare(time_amount) + round_fare(surge_amount)
-    total = max(parts + int(rule.booking_fee) - round_fare(discount), int(rule.minimum_fare))
-    total = round_fare(total)
-    commission = round(total * settings.commission_rate)
+    # Same formula as estimateFare in src/services/pricing/index.ts, so the
+    # price on the confirm button is the price the server stores.
+    subtotal = base + distance_amount + time_amount + surge_amount
+    total = round_fare(max(subtotal + int(rule.booking_fee) - discount, int(rule.minimum_fare)))
+    commission = int(math.floor(total * settings.commission_rate + 0.5))
 
     return {
         "base": round_fare(base),

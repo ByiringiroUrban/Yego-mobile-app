@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Flag, MapPin, MessageCircle, Navigation, Phone, Star } from 'lucide-react-native';
 import { colors, palette, radius, shadows, spacing } from '@/constants/theme';
 import { VEHICLE_CATEGORY_MAP } from '@/constants/vehicles';
+import { AlertBanner } from '@/components/ui/AlertBanner';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
@@ -22,18 +23,23 @@ export default function DriverPickupScreen() {
   const ride = useRideStore((s) => s.currentRide);
   const driverArrived = useRideStore((s) => s.driverArrived);
   const cancelCurrentRide = useRideStore((s) => s.cancelCurrentRide);
+  const clearRide = useRideStore((s) => s.clearRide);
 
   const [contact, setContact] = useState<'call' | 'chat' | null>(null);
+  const [error, setError] = useState<string | undefined>();
+  const [arriving, setArriving] = useState(false);
 
   useEffect(() => {
     if (!ride) {
       router.replace('/driver');
       return;
     }
-    if (ride.status === 'arrived') router.replace('/driver/verify');
-    else if (ride.status === 'in_progress') router.replace('/driver/trip');
+    if (ride.status === 'cancelled') {
+      clearRide();
+      router.replace('/driver');
+    } else if (ride.status === 'in_progress') router.replace('/driver/trip');
     else if (ride.status === 'completed') router.replace('/driver/complete');
-  }, [ride]);
+  }, [clearRide, ride]);
 
   if (!ride) return null;
 
@@ -151,11 +157,21 @@ export default function DriverPickupScreen() {
           </View>
         </View>
 
+        {error ? <AlertBanner tone="danger" message={error} /> : null}
         <Button
-          label="Arrived at pickup"
-          onPress={() => {
-            void driverArrived();
-            router.replace('/driver/verify');
+          label={ride.status === 'arrived' ? 'Enter trip code' : 'Arrived at pickup'}
+          loading={arriving}
+          onPress={async () => {
+            if (ride.status === 'arrived') {
+              router.replace('/driver/verify');
+              return;
+            }
+            setArriving(true);
+            setError(undefined);
+            const result = await driverArrived();
+            setArriving(false);
+            if (result.ok) router.replace('/driver/verify');
+            else setError(result.error);
           }}
           style={{ marginBottom: Math.max(insets.bottom, spacing.sm) }}
         />

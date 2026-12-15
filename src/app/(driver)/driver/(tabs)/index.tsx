@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowRight,
@@ -36,6 +36,7 @@ const DEMAND = [
 
 export default function DriverDashboard() {
   const insets = useSafeAreaInsets();
+  const pathname = usePathname();
   const driver = useAuthStore((s) => s.driver);
   const isOnline = useDriverStore((s) => s.isOnline);
   const toggleOnline = useDriverStore((s) => s.toggleOnline);
@@ -56,12 +57,13 @@ export default function DriverDashboard() {
       ? currentRide
       : null;
 
-  // Auto-open the request screen when a matching request arrives.
+  // Auto-open the request screen when a matching request arrives. Only push
+  // from the dashboard itself, so polls cannot stack copies of the screen.
   useEffect(() => {
-    if (isOnline && offer && !activeRide) {
+    if (isOnline && offer && !activeRide && pathname === '/driver') {
       router.push('/driver/request');
     }
-  }, [activeRide, isOnline, offer]);
+  }, [activeRide, isOnline, offer, pathname]);
 
   const markers: MapMarker[] = useMemo(
     () => [{ id: 'self', kind: 'driver', position, categoryId: driver.vehicle.categoryId, label: 'You' }],
@@ -171,7 +173,11 @@ export default function DriverDashboard() {
                   {formatCurrency(activeRide.fare.driverEarnings)}
                 </AppText>
                 <AppText variant="caption" color={palette.emerald200}>
-                  {activeRide.status === 'in_progress' ? 'In trip' : 'To pickup'}
+                  {activeRide.status === 'in_progress'
+                    ? 'In trip'
+                    : activeRide.status === 'arrived'
+                      ? 'At pickup'
+                      : 'To pickup'}
                 </AppText>
               </View>
             </Pressable>

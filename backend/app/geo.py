@@ -50,10 +50,16 @@ def distance_km(a: dict, b: dict) -> float:
     return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(h)))
 
 
+def round_1(value: float) -> float:
+    """One decimal, half up, like Math.round(x * 10) / 10 in the app."""
+    return math.floor(value * 10 + 0.5) / 10
+
+
 def road_distance_km(a: dict, b: dict) -> float:
     """Rough road distance: the straight line plus the same 28% the app uses."""
-    return round(distance_km(a, b) * ROAD_FACTOR, 1)
+    return round_1(distance_km(a, b) * ROAD_FACTOR)
 
 
 def duration_for_distance(km: float, average_speed_kph: float = 22) -> int:
-    return max(3, round((km / average_speed_kph) * 60 + 2))
+    minutes = (km / average_speed_kph) * 60 + 2
+    return max(3, int(math.floor(minutes + 0.5)))

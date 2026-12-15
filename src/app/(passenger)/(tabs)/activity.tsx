@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Receipt } from 'lucide-react-native';
@@ -18,7 +18,12 @@ const FILTERS = [
 
 export default function ActivityScreen() {
   const history = useRideStore((s) => s.history);
+  const refreshHistory = useRideStore((s) => s.refreshHistory);
   const [filter, setFilter] = useState('all');
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
 
   const rides = useMemo(() => {
     const sorted = [...history].sort(

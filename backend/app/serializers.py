@@ -68,6 +68,32 @@ def ride_out(ride: Ride, *, viewer_role: str = "passenger") -> dict[str, Any]:
             "createdAt": iso(ride.rating_at) or "",
         }
 
+    driver_payload = None
+    if ride.driver is not None:
+        driver = ride.driver
+        vehicles = getattr(driver, "vehicles", None) or []
+        vehicle = vehicles[0] if vehicles else None
+        driver_payload = {
+            "id": driver.id,
+            "fullName": driver.full_name,
+            "initials": initials_of(driver.full_name),
+            "rating": driver.rating,
+            "totalTrips": driver.total_trips,
+            "phone": driver.phone,
+            "avatarColor": driver.avatar_color,
+            "vehicle": None
+            if vehicle is None
+            else {
+                "id": vehicle.id,
+                "categoryId": vehicle.category_id,
+                "make": vehicle.make,
+                "model": vehicle.model,
+                "plate": vehicle.plate,
+                "color": vehicle.color,
+                "year": vehicle.year,
+            },
+        }
+
     payload: dict[str, Any] = {
         "id": ride.id,
         "reference": ride.reference,
@@ -76,6 +102,7 @@ def ride_out(ride: Ride, *, viewer_role: str = "passenger") -> dict[str, Any]:
         "passengerInitials": initials_of(passenger.full_name) if passenger else "GD",
         "passengerRating": passenger.rating if passenger else 5.0,
         "driverId": ride.driver_id,
+        "driver": driver_payload,
         "categoryId": ride.category_id,
         "pickup": _place(ride.pickup),
         "destination": _place(ride.destination),
@@ -122,7 +149,7 @@ def offer_out(ride: Ride, driver: User, window_sec: int) -> dict[str, Any]:
         "distanceKm": ride.distance_km,
         "durationMin": ride.duration_min,
         "fare": ride.fare.get("driverEarnings", ride.fare.get("total", 0)),
-        "distanceToPickupKm": round(distance_to_pickup, 1),
+        "distanceToPickupKm": geo.round_1(distance_to_pickup),
         "etaToPickupMin": max(1, geo.duration_for_distance(distance_to_pickup, 18)),
         "expiresAt": int((now.timestamp() + window_sec) * 1000),
         "expiresInSec": window_sec,

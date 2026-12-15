@@ -65,6 +65,9 @@ class User(Base):
 
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+    # Loaded with every user so a ride can show the driver's vehicle.
+    vehicles: Mapped[list["Vehicle"]] = relationship(lazy="selectin")
+
 
 class Vehicle(Base):
     __tablename__ = "vehicles"
