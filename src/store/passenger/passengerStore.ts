@@ -2,9 +2,11 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { NotificationItem, PassengerSettings, PaymentMethodId, Place, SavedPlace } from '@/types';
-import { HOME_PLACE, WORK_PLACE, SIMULATED_DEVICE_LOCATION } from '@/services/mock/places';
+import { SIMULATED_DEVICE_LOCATION } from '@/services/mock/places';
 import { MOCK_NOTIFICATIONS } from '@/services/mock/history';
-import { createId } from '@/utils/id';
+import { errorMessage } from '@/services/api/client';
+import { toSavedPlace } from '@/services/api/mappers';
+import { savedPlacesApi } from '@/services/api/places';
 
 export interface BookingDraft {
   pickup: Place;
@@ -33,9 +35,10 @@ interface PassengerState {
   setDraftDestination: (place: Place | null) => void;
   resetDraft: () => void;
 
-  addSavedPlace: (label: string, place: Place) => void;
+  refreshSavedPlaces: () => Promise<void>;
+  addSavedPlace: (label: string, place: Place) => Promise<{ ok: boolean; error?: string }>;
   updateSavedPlace: (id: string, label: string) => void;
-  removeSavedPlace: (id: string) => void;
+  removeSavedPlace: (id: string) => Promise<{ ok: boolean; error?: string }>;
 
   setDefaultPaymentMethod: (id: PaymentMethodId) => void;
   addRecentSearch: (place: Place) => void;
@@ -44,16 +47,11 @@ interface PassengerState {
   updateSettings: (patch: Partial<PassengerSettings>) => void;
 }
 
-const initialSavedPlaces: SavedPlace[] = [
-  { id: 'saved_home', label: 'Home', place: HOME_PLACE },
-  { id: 'saved_work', label: 'Work', place: WORK_PLACE },
-  { id: 'saved_gym', label: 'Gym', place: { ...HOME_PLACE, id: 'place_kacyiru', name: 'Kacyiru Sector Office', address: 'KG 7 Ave, Kacyiru', area: 'Kacyiru', latitude: -1.939, longitude: 30.082 } },
-];
-
 export const usePassengerStore = create<PassengerState>()(
   persist(
     (set, get) => ({
-      savedPlaces: initialSavedPlaces,
+      // Loaded from the server after sign-in (see refreshSavedPlaces).
+      savedPlaces: [],
       defaultPaymentMethodId: 'mtn_momo',
       recentSearches: [],
       notifications: MOCK_NOTIFICATIONS,
@@ -70,18 +68,41 @@ export const usePassengerStore = create<PassengerState>()(
       setDraftDestination: (place) => set({ draft: { ...get().draft, destination: place } }),
       resetDraft: () => set({ draft: { pickup: currentLocationPlace, destination: null } }),
 
-      addSavedPlace: (label, place) =>
-        set({
-          savedPlaces: [...get().savedPlaces, { id: createId('saved'), label, place }],
-        }),
+      refreshSavedPlaces: async () => {
+        try {
+          const rows = await savedPlacesApi.list();
+          set({ savedPlaces: rows.map(toSavedPlace) });
+        } catch {
+          /* Keep the list that is already on screen. */
+        }
+      },
+
+      addSavedPlace: async (label, place) => {
+        try {
+          const raw = await savedPlacesApi.add(label, place);
+          set({ savedPlaces: [...get().savedPlaces, toSavedPlace(raw)] });
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, error: errorMessage(error, 'Could not save this place. Try again.') };
+        }
+      },
 
       updateSavedPlace: (id, label) =>
         set({
           savedPlaces: get().savedPlaces.map((saved) => (saved.id === id ? { ...saved, label } : saved)),
         }),
 
-      removeSavedPlace: (id) =>
-        set({ savedPlaces: get().savedPlaces.filter((saved) => saved.id !== id) }),
+      removeSavedPlace: async (id) => {
+        const previous = get().savedPlaces;
+        set({ savedPlaces: previous.filter((saved) => saved.id !== id) });
+        try {
+          await savedPlacesApi.remove(id);
+          return { ok: true };
+        } catch (error) {
+          set({ savedPlaces: previous });
+          return { ok: false, error: errorMessage(error, 'Could not remove this place. Try again.') };
+        }
+      },
 
       setDefaultPaymentMethod: (defaultPaymentMethodId) => set({ defaultPaymentMethodId }),
 

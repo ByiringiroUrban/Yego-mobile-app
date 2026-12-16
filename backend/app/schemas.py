@@ -29,6 +29,17 @@ class PlaceOut(PlaceIn):
     id: str
 
 
+class SavedPlaceIn(CamelModel):
+    label: str
+    place: PlaceIn
+
+
+class SavedPlaceOut(CamelModel):
+    id: str
+    label: str
+    place: PlaceOut
+
+
 class FareOut(CamelModel):
     base: int
     distance: int
@@ -259,6 +270,12 @@ class DocumentOut(CamelModel):
     expires_on: str | None = None
 
 
+class EarningsPointOut(CamelModel):
+    label: str
+    amount: int
+    trips: int
+
+
 class EarningsOut(CamelModel):
     period: str
     gross: int
@@ -268,6 +285,7 @@ class EarningsOut(CamelModel):
     distance_km: float
     online_hours: float
     change_pct: float
+    series: list[EarningsPointOut] = []
 
 
 class DriverStateOut(CamelModel):

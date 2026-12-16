@@ -1,17 +1,20 @@
-import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { ArrowDownRight, ArrowUpRight, Percent, Route, Timer, TrendingUp } from 'lucide-react-native';
 import { colors, palette, radius, spacing } from '@/constants/theme';
+import { AlertBanner } from '@/components/ui/AlertBanner';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { EarningsChart } from '@/components/driver/EarningsChart';
 import { EarningsRow } from '@/components/driver/EarningsRow';
-import { earningsForPeriod, useDriverStore } from '@/store/driver/driverStore';
-import { MOCK_EARNINGS_HISTORY } from '@/services/mock/earnings';
+import { useDriverStore } from '@/store/driver/driverStore';
+import { errorMessage } from '@/services/api/client';
+import { driverApi } from '@/services/api/driver';
+import { toEarningsEntry } from '@/services/api/mappers';
 import { formatCurrency } from '@/utils/format';
-import type { EarningsSummary } from '@/types';
+import type { EarningsEntry, EarningsSummary } from '@/types';
 
 const PERIODS = [
   { id: 'today', label: 'Today' },
@@ -22,21 +25,48 @@ const PERIODS = [
 export default function DriverEarningsScreen() {
   const period = useDriverStore((s) => s.earningsPeriod);
   const setPeriod = useDriverStore((s) => s.setEarningsPeriod);
-  const session = useDriverStore((s) => s.session);
 
-  const summary: EarningsSummary = useMemo(
-    () => earningsForPeriod(period, session),
-    [period, session],
-  );
+  const [summary, setSummary] = useState<EarningsSummary | null>(null);
+  const [history, setHistory] = useState<EarningsEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | undefined>();
 
-  const history = useMemo(() => {
-    const combined = [...session.entries, ...MOCK_EARNINGS_HISTORY];
-    return combined
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-      .slice(0, 8);
-  }, [session.entries]);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([driverApi.earnings(period as EarningsSummary['period']), driverApi.trips()])
+      .then(([earnings, trips]) => {
+        if (cancelled) return;
+        setSummary({
+          period: earnings.period as EarningsSummary['period'],
+          gross: earnings.gross,
+          commission: earnings.commission,
+          net: earnings.net,
+          trips: earnings.trips,
+          distanceKm: earnings.distanceKm,
+          onlineHours: earnings.onlineHours,
+          changePct: earnings.changePct,
+          series: earnings.series,
+        });
+        const completed = trips.filter((ride) => ride.status === 'completed');
+        setHistory(
+          completed
+            .map(toEarningsEntry)
+            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+            .slice(0, 8),
+        );
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(errorMessage(err, 'Could not load your earnings. Try again.'));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [period]);
 
-  const positive = summary.changePct >= 0;
+  const positive = (summary?.changePct ?? 0) >= 0;
 
   return (
     <Screen edges={['top']} scroll>
@@ -50,80 +80,98 @@ export default function DriverEarningsScreen() {
       <SegmentedControl
         options={PERIODS}
         value={period}
-        onChange={(id) => setPeriod(id as EarningsSummary['period'])}
+        onChange={(id) => {
+          setError(undefined);
+          setLoading(true);
+          setPeriod(id as EarningsSummary['period']);
+        }}
         style={styles.periods}
       />
 
-      <Card tone="dark" style={styles.summaryCard}>
-        <View style={styles.summaryHead}>
-          <AppText variant="overline" color={palette.emerald200}>
-            Net earnings
-          </AppText>
-          <View style={[styles.change, positive ? styles.changeUp : styles.changeDown]}>
-            {positive ? (
-              <ArrowUpRight size={13} color={colors.successSoft} strokeWidth={2.6} />
-            ) : (
-              <ArrowDownRight size={13} color={colors.dangerSoft} strokeWidth={2.6} />
-            )}
-            <AppText variant="caption" color={colors.textOnPrimary}>
-              {Math.abs(summary.changePct).toFixed(1)}%
+      {error ? <AlertBanner tone="danger" message={error} style={styles.error} /> : null}
+
+      {!summary && loading ? (
+        <ActivityIndicator color={colors.primary} style={styles.loading} />
+      ) : null}
+
+      {summary ? (
+        <>
+          <Card tone="dark" style={styles.summaryCard}>
+            <View style={styles.summaryHead}>
+              <AppText variant="overline" color={palette.emerald200}>
+                Net earnings
+              </AppText>
+              <View style={[styles.change, positive ? styles.changeUp : styles.changeDown]}>
+                {positive ? (
+                  <ArrowUpRight size={13} color={colors.successSoft} strokeWidth={2.6} />
+                ) : (
+                  <ArrowDownRight size={13} color={colors.dangerSoft} strokeWidth={2.6} />
+                )}
+                <AppText variant="caption" color={colors.textOnPrimary}>
+                  {Math.abs(summary.changePct).toFixed(1)}%
+                </AppText>
+              </View>
+            </View>
+            <AppText variant="display" color={colors.textOnPrimary} style={styles.summaryAmount}>
+              {formatCurrency(summary.net)}
+            </AppText>
+            <AppText variant="caption" color={palette.emerald300}>
+              from {formatCurrency(summary.gross)} gross · {summary.trips} trips
+            </AppText>
+          </Card>
+
+          <Card style={styles.chartCard}>
+            <View style={styles.cardHead}>
+              <AppText variant="h3">Activity</AppText>
+              <AppText variant="caption" color={colors.textMuted}>
+                {period === 'today' ? 'By hour' : period === 'week' ? 'By day' : 'By week'}
+              </AppText>
+            </View>
+            <EarningsChart series={summary.series} />
+          </Card>
+
+          <View style={styles.miniGrid}>
+            <MiniStat icon={Route} label="Distance" value={`${summary.distanceKm.toFixed(0)} km`} />
+            <MiniStat icon={Timer} label="Online" value={`${summary.onlineHours} h`} />
+            <MiniStat icon={TrendingUp} label="Trips" value={`${summary.trips}`} />
+          </View>
+
+          <Card style={styles.commissionCard}>
+            <View style={styles.cardHead}>
+              <View style={styles.commissionTitle}>
+                <Percent size={15} color={colors.primary} strokeWidth={2.3} />
+                <AppText variant="h3">Commission</AppText>
+              </View>
+              <AppText variant="caption" color={colors.textMuted}>
+                18% of gross
+              </AppText>
+            </View>
+            <Row label="Gross fares" value={formatCurrency(summary.gross)} />
+            <Row label="Genda commission" value={`- ${formatCurrency(summary.commission)}`} muted />
+            <View style={styles.divider} />
+            <Row label="Net earnings" value={formatCurrency(summary.net)} strong />
+            <AppText variant="caption" color={colors.textFaint} style={styles.payoutNote}>
+              Payouts settle weekly to your MTN Mobile Money wallet ••• 4821.
+            </AppText>
+          </Card>
+
+          <View style={styles.historyHead}>
+            <AppText variant="h3">History</AppText>
+            <AppText variant="caption" color={colors.textMuted}>
+              Latest 8 trips
             </AppText>
           </View>
-        </View>
-        <AppText variant="display" color={colors.textOnPrimary} style={styles.summaryAmount}>
-          {formatCurrency(summary.net)}
-        </AppText>
-        <AppText variant="caption" color={palette.emerald300}>
-          from {formatCurrency(summary.gross)} gross · {summary.trips} trips
-        </AppText>
-      </Card>
-
-      <Card style={styles.chartCard}>
-        <View style={styles.cardHead}>
-          <AppText variant="h3">Activity</AppText>
-          <AppText variant="caption" color={colors.textMuted}>
-            {period === 'today' ? 'By hour' : period === 'week' ? 'By day' : 'By week'}
-          </AppText>
-        </View>
-        <EarningsChart series={summary.series} />
-      </Card>
-
-      <View style={styles.miniGrid}>
-        <MiniStat icon={Route} label="Distance" value={`${summary.distanceKm.toFixed(0)} km`} />
-        <MiniStat icon={Timer} label="Online" value={`${summary.onlineHours} h`} />
-        <MiniStat icon={TrendingUp} label="Trips" value={`${summary.trips}`} />
-      </View>
-
-      <Card style={styles.commissionCard}>
-        <View style={styles.cardHead}>
-          <View style={styles.commissionTitle}>
-            <Percent size={15} color={colors.primary} strokeWidth={2.3} />
-            <AppText variant="h3">Commission</AppText>
+          <View style={styles.history}>
+            {history.length === 0 ? (
+              <AppText variant="body" color={colors.textMuted}>
+                No completed trips yet. They will appear here after your first ride.
+              </AppText>
+            ) : (
+              history.map((entry) => <EarningsRow key={entry.id} entry={entry} />)
+            )}
           </View>
-          <AppText variant="caption" color={colors.textMuted}>
-            18% of gross
-          </AppText>
-        </View>
-        <Row label="Gross fares" value={formatCurrency(summary.gross)} />
-        <Row label="Genda commission" value={`- ${formatCurrency(summary.commission)}`} muted />
-        <View style={styles.divider} />
-        <Row label="Net earnings" value={formatCurrency(summary.net)} strong />
-        <AppText variant="caption" color={colors.textFaint} style={styles.payoutNote}>
-          Payouts settle weekly to your MTN Mobile Money wallet ••• 4821.
-        </AppText>
-      </Card>
-
-      <View style={styles.historyHead}>
-        <AppText variant="h3">History</AppText>
-        <AppText variant="caption" color={colors.textMuted}>
-          Latest 8 trips
-        </AppText>
-      </View>
-      <View style={styles.history}>
-        {history.map((entry) => (
-          <EarningsRow key={entry.id} entry={entry} />
-        ))}
-      </View>
+        </>
+      ) : null}
     </Screen>
   );
 }
@@ -171,6 +219,12 @@ const styles = StyleSheet.create({
   },
   periods: {
     marginTop: spacing.lg,
+  },
+  error: {
+    marginTop: spacing.lg,
+  },
+  loading: {
+    marginTop: spacing.xxl,
   },
   summaryCard: {
     marginTop: spacing.lg,

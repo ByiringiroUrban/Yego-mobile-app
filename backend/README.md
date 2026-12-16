@@ -28,10 +28,25 @@ python -m venv .venv
 
 cp .env.example .env        # then edit DATABASE_URL and JWT_SECRET
 .venv/Scripts/python.exe -m app.cli init    # run the migrations, add demo data
-.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+.venv/Scripts/python.exe -m app.cli serve   # API on 0.0.0.0:8000 (add --reload to auto-restart)
 ```
 
-Open http://127.0.0.1:8000/docs.
+Open http://127.0.0.1:8000/docs. `API_HOST` and `API_PORT` in `.env` change
+the listen address. The default `0.0.0.0` accepts phones on the same Wi-Fi;
+set `API_HOST=127.0.0.1` to keep the API on this computer only.
+
+### Test from a phone on the same Wi-Fi
+
+1. Find the computer's Wi-Fi IPv4 address with `ipconfig` (for example
+   `192.168.1.20`).
+2. Allow the API through the Windows firewall on a private network when asked
+   (or add a rule for port 8000).
+3. On the phone open `http://<that-address>:8000/health` in a browser. It must
+   show `{"status":"ok",...}`.
+4. Start Expo in LAN mode from the project root: `npx expo start --lan`.
+5. In the app, the API address comes from the Expo host automatically. To set
+   it by hand, copy `.env.example` to `.env.local` and set
+   `EXPO_PUBLIC_API_URL=http://<that-address>:8000`, then reload the app.
 
 ## Database
 

@@ -20,6 +20,7 @@ from app.schemas import (
     DriverProfileIn,
     DriverStateOut,
     EarningsOut,
+    EarningsPointOut,
     OkOut,
     OnlineIn,
     RideOfferOut,
@@ -74,6 +75,42 @@ def _period_start(period: str) -> dt.datetime:
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def _earnings_series(period: str, rides: list[Ride], now: dt.datetime) -> list[EarningsPointOut]:
+    """Gross fares grouped for the activity chart: by 3 hours, by day, or by week."""
+    if period == "week":
+        labels = [(now - dt.timedelta(days=6 - i)).strftime("%a") for i in range(7)]
+        buckets = [0] * 7
+        counts = [0] * 7
+        for ride in rides:
+            day = as_utc(ride.completed_at).date()
+            index = 6 - (now.date() - day).days
+            if 0 <= index < 7:
+                buckets[index] += int(ride.fare.get("total", 0))
+                counts[index] += 1
+    elif period == "month":
+        labels = [f"W{i + 1}" for i in range(5)]
+        buckets = [0] * 5
+        counts = [0] * 5
+        for ride in rides:
+            day = as_utc(ride.completed_at).date()
+            age = (now.date() - day).days
+            index = 4 - min(4, max(0, age // 6))
+            buckets[index] += int(ride.fare.get("total", 0))
+            counts[index] += 1
+    else:
+        labels = [f"{hour:02d}h" for hour in range(0, 24, 3)]
+        buckets = [0] * 8
+        counts = [0] * 8
+        for ride in rides:
+            index = as_utc(ride.completed_at).hour // 3
+            buckets[index] += int(ride.fare.get("total", 0))
+            counts[index] += 1
+
+    return [
+        EarningsPointOut(label=labels[i], amount=buckets[i], trips=counts[i]) for i in range(len(labels))
+    ]
+
+
 async def _earnings(session: AsyncSession, driver: User, period: str) -> EarningsOut:
     start = _period_start(period)
     rides = (
@@ -116,6 +153,7 @@ async def _earnings(session: AsyncSession, driver: User, period: str) -> Earning
         distance_km=distance,
         online_hours=round(hours, 1),
         change_pct=0.0,
+        series=_earnings_series(period, rides, now),
     )
 
 

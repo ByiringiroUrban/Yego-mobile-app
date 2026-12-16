@@ -54,6 +54,34 @@ export interface ApiDriverState {
   };
 }
 
+export interface ApiPlace {
+  id: string;
+  name: string;
+  address: string;
+  area: string;
+  latitude: number;
+  longitude: number;
+  kind: string;
+}
+
+export interface ApiSavedPlace {
+  id: string;
+  label: string;
+  place: ApiPlace;
+}
+
+export interface ApiEarnings {
+  period: string;
+  gross: number;
+  commission: number;
+  net: number;
+  trips: number;
+  distanceKm: number;
+  onlineHours: number;
+  changePct: number;
+  series: { label: string; amount: number; trips: number }[];
+}
+
 export interface ApiRideDriver {
   id: string;
   fullName: string;
@@ -75,16 +103,8 @@ export interface ApiRide {
   driverId: string | null;
   driver?: ApiRideDriver | null;
   categoryId: string;
-  pickup: {
-    id: string;
-    name: string;
-    address: string;
-    area: string;
-    latitude: number;
-    longitude: number;
-    kind: string;
-  };
-  destination: ApiRide['pickup'];
+  pickup: ApiPlace;
+  destination: ApiPlace;
   distanceKm: number;
   durationMin: number;
   status: 'searching' | 'arriving' | 'arrived' | 'in_progress' | 'completed' | 'cancelled';

@@ -2,6 +2,7 @@ import type {
   CancellationReason,
   Driver,
   DriverProfile,
+  EarningsEntry,
   Passenger,
   PaymentMethodId,
   PaymentRecord,
@@ -10,11 +11,12 @@ import type {
   Ride,
   RideOffer,
   RideStatus,
+  SavedPlace,
   VehicleCategoryId,
   Vehicle,
 } from '@/types';
 import { initialsOf } from '@/utils/format';
-import type { ApiOffer, ApiPayment, ApiRide, ApiUser, ApiVehicle } from './types';
+import type { ApiOffer, ApiPayment, ApiRide, ApiSavedPlace, ApiUser, ApiVehicle } from './types';
 
 export function toPlace(raw: ApiRide['pickup']): Place {
   return {
@@ -114,6 +116,26 @@ export function toRide(raw: ApiRide): Ride {
       ? { stars: raw.rating.stars, review: raw.rating.review ?? undefined, createdAt: raw.rating.createdAt }
       : undefined,
     simulated: false,
+  };
+}
+
+export function toSavedPlace(raw: ApiSavedPlace): SavedPlace {
+  return { id: raw.id, label: raw.label, place: toPlace(raw.place) };
+}
+
+/** A completed trip shown in the driver Earnings and Trips tabs. */
+export function toEarningsEntry(raw: ApiRide): EarningsEntry {
+  return {
+    id: raw.id,
+    rideId: raw.id,
+    date: raw.completedAt ?? raw.requestedAt,
+    passengerName: raw.passengerName,
+    pickup: raw.pickup.name,
+    destination: raw.destination.name,
+    gross: raw.fare.total,
+    commission: raw.fare.commission,
+    net: raw.fare.driverEarnings,
+    methodId: raw.paymentMethodId as PaymentMethodId,
   };
 }
 

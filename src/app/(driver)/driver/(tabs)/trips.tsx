@@ -1,30 +1,52 @@
-import React, { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Route } from 'lucide-react-native';
 import { colors, spacing } from '@/constants/theme';
+import { AlertBanner } from '@/components/ui/AlertBanner';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { EarningsRow } from '@/components/driver/EarningsRow';
-import { useDriverStore } from '@/store/driver/driverStore';
-import { MOCK_EARNINGS_HISTORY } from '@/services/mock/earnings';
+import { errorMessage } from '@/services/api/client';
+import { driverApi } from '@/services/api/driver';
+import { toEarningsEntry } from '@/services/api/mappers';
 import { formatCurrency } from '@/utils/format';
+import type { EarningsEntry } from '@/types';
 
 export default function DriverTripsScreen() {
-  const session = useDriverStore((s) => s.session);
+  const [trips, setTrips] = useState<EarningsEntry[]>([]);
+  const [totalKm, setTotalKm] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | undefined>();
 
-  const trips = useMemo(
-    () =>
-      [...session.entries, ...MOCK_EARNINGS_HISTORY].sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
-      ),
-    [session.entries],
-  );
+  useEffect(() => {
+    let cancelled = false;
+    driverApi
+      .trips()
+      .then((rides) => {
+        if (cancelled) return;
+        const completed = rides.filter((ride) => ride.status === 'completed');
+        setTrips(
+          completed
+            .map(toEarningsEntry)
+            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+        );
+        setTotalKm(Math.round(completed.reduce((sum, ride) => sum + ride.distanceKm, 0) * 10) / 10);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(errorMessage(err, 'Could not load your trips. Try again.'));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const totalNet = trips.reduce((sum, entry) => sum + entry.net, 0);
-  const totalKm = trips.length * 8.4;
 
   return (
     <Screen edges={['top']} scroll>
@@ -34,6 +56,8 @@ export default function DriverTripsScreen() {
           Every completed trip and what it earned you.
         </AppText>
       </View>
+
+      {error ? <AlertBanner tone="danger" message={error} style={styles.error} /> : null}
 
       <Card style={styles.summary}>
         <View style={styles.summaryItem}>
@@ -58,7 +82,9 @@ export default function DriverTripsScreen() {
         </View>
       </Card>
 
-      {trips.length === 0 ? (
+      {loading && trips.length === 0 ? (
+        <ActivityIndicator color={colors.primary} style={styles.loading} />
+      ) : trips.length === 0 ? (
         <EmptyState
           icon={Route}
           title="No trips yet"
@@ -81,6 +107,12 @@ const styles = StyleSheet.create({
   header: {
     paddingTop: spacing.sm,
     gap: spacing.xs,
+  },
+  error: {
+    marginTop: spacing.lg,
+  },
+  loading: {
+    marginTop: spacing.xxl,
   },
   summary: {
     marginTop: spacing.lg,

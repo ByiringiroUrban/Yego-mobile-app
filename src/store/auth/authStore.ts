@@ -16,6 +16,7 @@ import { ApiError, errorMessage, loadToken, saveToken } from '@/services/api/cli
 import { driverApi } from '@/services/api/driver';
 import { toDriverProfile, toPassenger } from '@/services/api/mappers';
 import { useDriverStore } from '@/store/driver/driverStore';
+import { usePassengerStore } from '@/store/passenger/passengerStore';
 import type { ApiDriverState, ApiUser } from '@/services/api/types';
 import { initialsOf } from '@/utils/format';
 
@@ -152,6 +153,8 @@ export const useAuthStore = create<AuthState>()(
           driver: toDriverProfile(user, get().driver, state ?? undefined),
           hasOnboarded: true,
         });
+        // Saved places live on the server for this account.
+        void usePassengerStore.getState().refreshSavedPlaces();
       };
 
       return {
@@ -335,6 +338,7 @@ export const useAuthStore = create<AuthState>()(
 
         signOut: async () => {
           await saveToken(null);
+          usePassengerStore.setState({ savedPlaces: [] });
           set({
             session: null,
             hasOnboarded: true,

@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     app_name: str = "Genda API"
     environment: str = "development"
 
+    # Where `python -m app.cli serve` listens. 0.0.0.0 lets a phone on the
+    # same Wi-Fi reach the API; use 127.0.0.1 to keep it on this computer only.
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+
     database_url: str = "sqlite+aiosqlite:///./genda.db"
 
     @field_validator("database_url")

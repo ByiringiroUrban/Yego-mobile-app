@@ -1,6 +1,6 @@
 import type { VehicleCategoryId } from '@/types';
 import { api } from './client';
-import type { ApiDriverState, ApiOffer, ApiRide, ApiUser } from './types';
+import type { ApiDriverState, ApiEarnings, ApiOffer, ApiRide, ApiUser } from './types';
 
 export const driverApi = {
   state: () => api<ApiDriverState>('/v1/driver/state'),
@@ -36,6 +36,9 @@ export const driverApi = {
   activeRide: () => api<ApiRide | null>('/v1/driver/rides/active'),
 
   trips: () => api<ApiRide[]>('/v1/driver/trips'),
+
+  earnings: (period: 'today' | 'week' | 'month') =>
+    api<ApiEarnings>(`/v1/driver/earnings?period=${period}`),
 
   updateProfile: (patch: {
     fullName?: string;
