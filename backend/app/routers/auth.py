@@ -12,7 +12,7 @@ from app import geo, serializers
 from app.config import settings
 from app.db import get_session
 from app.deps import get_current_user
-from app.models import OtpCode, User
+from app.models import OtpCode, OtpRequest, User
 from app.ratelimit import client_ip, enforce_otp_limits, record_otp_request
 from app.schemas import AuthOut, OkOut, RequestOtpIn, RequestOtpOut, UpdateMeIn, UserOut, VerifyOtpIn
 from app.security import code_matches, create_token, hash_code, normalize_phone
@@ -84,10 +84,22 @@ async def request_otp(
             expires_at=now + dt.timedelta(seconds=settings.otp_ttl_seconds),
         )
     )
-    await record_otp_request(session, geo.create_id("otpr"), phone, ip)
+    request_id = geo.create_id("otpr")
+    await record_otp_request(session, request_id, phone, ip)
     await session.commit()
 
     sent = await send_otp_sms(phone, code)
+    if not sent and not settings.allow_dev_otp:
+        # No code reached the phone. Drop the code and the request record, so
+        # the user can try again at once and the SMS balance was not charged.
+        await session.execute(delete(OtpCode).where(OtpCode.phone == phone, OtpCode.consumed_at.is_(None)))
+        await session.execute(delete(OtpRequest).where(OtpRequest.id == request_id))
+        await session.commit()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Could not send the code by SMS. Try again in a moment.",
+        )
+
     dev_code = code if (settings.allow_dev_otp and not sent) else None
 
     return RequestOtpOut(

@@ -70,15 +70,19 @@ class Settings(BaseSettings):
 
     commission_rate: float = 0.18
 
+    # Sent (sent.dm) SMS API, version 3. The code goes out through an approved
+    # template. Leave the key or the template empty to stay in dev mode.
     sent_api_key: str = ""
-    sent_project_id: str = ""
-    sent_base_url: str = "https://api.sent.dm/v1"
+    sent_template_id: str = ""  # template UUID or slug
+    sent_template_var: str = "code"  # template variable that takes the code
+    sent_base_url: str = "https://api.sent.dm/v3"
+    sent_sandbox: bool = False
 
     cors_origins: str = "*"
 
     @property
     def sms_configured(self) -> bool:
-        return bool(self.sent_api_key and self.sent_project_id)
+        return bool(self.sent_api_key.strip() and self.sent_template_id.strip())
 
     @property
     def cors_origin_list(self) -> list[str]:

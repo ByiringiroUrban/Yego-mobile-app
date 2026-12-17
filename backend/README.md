@@ -28,12 +28,23 @@ python -m venv .venv
 
 cp .env.example .env        # then edit DATABASE_URL and JWT_SECRET
 .venv/Scripts/python.exe -m app.cli init    # run the migrations, add demo data
-.venv/Scripts/python.exe -m app.cli serve   # API on 0.0.0.0:8000 (add --reload to auto-restart)
+
+# Start the API (uses the venv, listens on 0.0.0.0:8000)
+./start.sh          # Git Bash, macOS, Linux
+start.bat           # Windows: double-click, or run in cmd / PowerShell
 ```
 
+`start.sh` and `start.bat` only start the API. They use the venv in
+`backend/.venv` and listen on `0.0.0.0:8000`, so a phone on the same Wi-Fi can
+reach the API. If the venv is missing, the script prints the two commands that
+make it. To change the address or port, set `API_HOST` and `API_PORT` in the
+shell before you start, or run `./start.sh --reload` to restart on code
+changes.
+
 Open http://127.0.0.1:8000/docs. `API_HOST` and `API_PORT` in `.env` change
-the listen address. The default `0.0.0.0` accepts phones on the same Wi-Fi;
-set `API_HOST=127.0.0.1` to keep the API on this computer only.
+the listen address when you run `python -m app.cli serve` yourself. The default
+`0.0.0.0` accepts phones on the same Wi-Fi; set `API_HOST=127.0.0.1` to keep
+the API on this computer only.
 
 ### Test from a phone on the same Wi-Fi
 
@@ -115,9 +126,44 @@ the next request.
 
 ## Login codes
 
-- With `SENT_API_KEY` and `SENT_PROJECT_ID` set, the code goes out by SMS.
-- Without them, or with `ALLOW_DEV_OTP=true`, the code is returned as `devCode`
-  in the response and written to the server log. Turn this off in production.
+Real SMS goes through Sent (sent.dm), API v3. Set these values in `.env`:
+
+| Variable | Meaning |
+| --- | --- |
+| `SENT_API_KEY` | API key from the Sent dashboard (Dashboard -> API keys) |
+| `SENT_TEMPLATE_ID` | Template UUID or slug that holds the code message |
+| `SENT_TEMPLATE_VAR` | Name of the template variable that takes the code. Default `code` |
+| `SENT_BASE_URL` | Default `https://api.sent.dm/v3`. Change only for a test server |
+| `SENT_SANDBOX` | `true` runs Sent test mode: the request is checked, no SMS is delivered |
+
+Steps:
+
+1. Create an account at sent.dm and add your sender (number or sender ID) in
+   the dashboard.
+2. Create a template with category `AUTHENTICATION` (or `UTILITY`) and send it
+   for review. It must be `APPROVED` for SMS before it can send.
+3. Use a body like `Your Genda code is {{0:variable}}. It expires in 5 minutes.`
+   and name the variable `code` (or set `SENT_TEMPLATE_VAR` to your name). Sent
+   fills the variable from the `parameters` field in the request.
+4. Copy the template UUID (or its slug) into `SENT_TEMPLATE_ID`, and the API
+   key into `SENT_API_KEY`.
+5. Set `ALLOW_DEV_OTP=false` and restart the API. `/health` then shows
+   `"sms": true`.
+
+How the code path works:
+
+- When `SENT_API_KEY` and `SENT_TEMPLATE_ID` are both set, the code goes out by
+  SMS with one request: `POST /v3/messages`, header `x-api-key`, body
+  `{"to": ["+250..."], "channel": ["sms"], "template": {"id": ...,"parameters": {"code": "123456"}}}`.
+  The response has `smsSent: true` and no `devCode`.
+- When the keys are empty, the code is not sent. With `ALLOW_DEV_OTP=true` the
+  response carries `devCode` and the server log shows the code. This is the
+  local test path.
+- If Sent rejects the request (wrong key, template not approved, no balance),
+  the API answers `502` with `Could not send the code by SMS. Try again in a moment.`
+  It also deletes the code and the rate-limit record, so the user can retry at
+  once and the cooldown does not block them. With `ALLOW_DEV_OTP=true` it
+  falls back to `devCode` instead. Set `ALLOW_DEV_OTP=false` in production.
 
 ## Demo accounts
 
@@ -140,6 +186,7 @@ it, then deletes the file.
 
 A `Dockerfile` is in this folder. On Render: new Web Service, this folder as the
 root, Docker runtime. Set `DATABASE_URL`, `JWT_SECRET`, `ALLOW_DEV_OTP=false`,
-`TRUST_PROXY_HEADERS=true`, and the Sent keys as environment variables. The image runs `alembic upgrade head`
+`TRUST_PROXY_HEADERS=true`, `SENT_API_KEY`, `SENT_TEMPLATE_ID` and
+`SENT_TEMPLATE_VAR` as environment variables. The image runs `alembic upgrade head`
 before it starts the server, so a new deploy moves the Neon schema forward and
 keeps the rows. Free tiers sleep when idle, so set the app to wake before a demo.
