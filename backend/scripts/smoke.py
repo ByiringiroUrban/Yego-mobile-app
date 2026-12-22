@@ -28,6 +28,7 @@ from httpx import ASGITransport, AsyncClient  # noqa: E402
 from app.db import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.migrate import run_migrations  # noqa: E402
+from app.pricing import CATEGORIES, round_fare  # noqa: E402
 from app.seed import seed  # noqa: E402
 
 PASSENGER_PHONE = "788123456"
@@ -91,8 +92,33 @@ async def main() -> None:
         )
         check("quote", quote.status_code == 200, quote.text[:120])
         fare = quote.json()["fare"]
+        distance_km = quote.json()["distanceKm"]
+        duration_min = quote.json()["durationMin"]
+
+        # The app and the API round each part and the total to 50 RWF on their
+        # own. So the parts can add up to a value that is not the total. Check
+        # each part and the total against that same formula.
+        rule = CATEGORIES["comfort"]
+        raw_base = rule.base_fare
+        raw_distance = rule.per_km * max(distance_km, 0)
+        raw_time = rule.per_min * max(duration_min, 0)
+        raw_total = raw_base + raw_distance + raw_time + int(rule.booking_fee)
+        expected_total = round_fare(max(raw_total, int(rule.minimum_fare)))
+        check("fare base rounded to 50", fare["base"] == round_fare(raw_base), f"{fare['base']}")
+        check(
+            "fare distance rounded to 50",
+            fare["distance"] == round_fare(raw_distance),
+            f"{fare['distance']}",
+        )
+        check("fare time rounded to 50", fare["time"] == round_fare(raw_time), f"{fare['time']}")
+        check("fare booking", fare["booking"] == int(rule.booking_fee), f"{fare['booking']}")
+        check("fare total matches formula", fare["total"] == expected_total, f"{fare['total']} vs {expected_total}")
         parts = fare["base"] + fare["distance"] + fare["time"] + fare["booking"]
-        check("fare parts add up", parts == fare["total"], f"{parts} vs {fare['total']}")
+        check(
+            "fare parts within rounding of total",
+            abs(parts - fare["total"]) <= 100,
+            f"{parts} vs {fare['total']}",
+        )
         check("commission is 18%", fare["commission"] == round(fare["total"] * 0.18))
 
         ride_response = await client.post(

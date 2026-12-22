@@ -138,17 +138,26 @@ Real SMS goes through Sent (sent.dm), API v3. Set these values in `.env`:
 
 Steps:
 
-1. Create an account at sent.dm and add your sender (number or sender ID) in
-   the dashboard.
-2. Create a template with category `AUTHENTICATION` (or `UTILITY`) and send it
-   for review. It must be `APPROVED` for SMS before it can send.
-3. Use a body like `Your Genda code is {{0:variable}}. It expires in 5 minutes.`
-   and name the variable `code` (or set `SENT_TEMPLATE_VAR` to your name). Sent
-   fills the variable from the `parameters` field in the request.
-4. Copy the template UUID (or its slug) into `SENT_TEMPLATE_ID`, and the API
-   key into `SENT_API_KEY`.
-5. Set `ALLOW_DEV_OTP=false` and restart the API. `/health` then shows
+1. Create an account at sent.dm and verify your email and phone. On a new
+   account you get 6 pre-built OTP templates that are already approved for SMS
+   (500 sends per day per template), so you can start at once. Open
+   Dashboard -> Templates, pick one, and copy its template ID.
+   To use your own message and sender number, complete the full account setup
+   (KYC and channels), then create a template with category `AUTHENTICATION` or
+   `UTILITY` and submit it for review. Use a body like
+   `Your Genda code is {{0:variable}}. It expires in 5 minutes.`
+2. Open the template in the dashboard and note the name of the variable that
+   holds the code (for example `code` or `var_1`). Set `SENT_TEMPLATE_VAR` to
+   that name, or to `code` if the template uses `code`. Sent fills the variable
+   from the `parameters` field in the request. Every variable in the template
+   needs a value.
+3. Open Dashboard -> API keys, create a key (role `developer` is enough), and
+   copy it into `SENT_API_KEY`. Copy the template UUID (or its slug) into
+   `SENT_TEMPLATE_ID`.
+4. Set `ALLOW_DEV_OTP=false` and restart the API. `/health` then shows
    `"sms": true`.
+5. Request a code on your phone. The response has `"smsSent": true` and no
+   `devCode`, and the SMS arrives with the code.
 
 How the code path works:
 
